@@ -121,7 +121,12 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
     => new(this,
            cancellationToken);
 
-  /// <inheritdoc cref="AsyncPeekableEnumerator{T}.PeekAsync()" />
+  /// <summary>
+  ///   Get the next element without consuming it.
+  /// </summary>
+  /// <returns>The next element</returns>
+  /// <exception cref="InvalidOperationException">There are no more elements</exception>
+  /// <exception cref="ObjectDisposedException">The source has been released by a call to DisposeAsync</exception>
   public ValueTask<T> PeekAsync()
   {
     try
@@ -144,7 +149,15 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
       => PeekFirst(await pending.ConfigureAwait(false));
   }
 
-  /// <inheritdoc cref="AsyncPeekableEnumerator{T}.PeekAsync(int)" />
+  /// <summary>
+  ///   Get up to <paramref name="count" /> next elements without consuming them.
+  /// </summary>
+  /// <param name="count">Maximum number of elements to peek</param>
+  /// <returns>
+  ///   The next elements. If there are less than <paramref name="count" /> remaining elements, all of them are returned.
+  /// </returns>
+  /// <exception cref="ArgumentOutOfRangeException"><paramref name="count" /> is negative</exception>
+  /// <exception cref="ObjectDisposedException">The source has been released by a call to DisposeAsync</exception>
   public ValueTask<T[]> PeekAsync(int count)
   {
     try
@@ -174,7 +187,13 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
       => PeekMany(await pending.ConfigureAwait(false));
   }
 
-  /// <inheritdoc cref="AsyncPeekableEnumerator{T}.TryPeekAsync()" />
+  /// <summary>
+  ///   Try to get the next element without consuming it.
+  /// </summary>
+  /// <returns>
+  ///   Whether there is a next element, and the next element if there is one (<c>default</c> otherwise)
+  /// </returns>
+  /// <exception cref="ObjectDisposedException">The source has been released by a call to DisposeAsync</exception>
   public ValueTask<(bool Success, T Value)> TryPeekAsync()
   {
     try
@@ -403,34 +422,15 @@ public sealed class AsyncPeekableEnumerator<T> : IAsyncEnumerator<T>
   public ValueTask DisposeAsync()
     => new();
 
-  /// <summary>
-  ///   Get the next element without consuming it.
-  /// </summary>
-  /// <returns>The next element</returns>
-  /// <exception cref="InvalidOperationException">There are no more elements</exception>
-  /// <exception cref="ObjectDisposedException">The source has been released by a call to DisposeAsync</exception>
+  /// <inheritdoc cref="AsyncPeekable{T}.PeekAsync()" />
   public ValueTask<T> PeekAsync()
     => peekable_.PeekAsync();
 
-  /// <summary>
-  ///   Get up to <paramref name="count" /> next elements without consuming them.
-  /// </summary>
-  /// <param name="count">Maximum number of elements to peek</param>
-  /// <returns>
-  ///   The next elements. If there are less than <paramref name="count" /> remaining elements, all of them are returned.
-  /// </returns>
-  /// <exception cref="ArgumentOutOfRangeException"><paramref name="count" /> is negative</exception>
-  /// <exception cref="ObjectDisposedException">The source has been released by a call to DisposeAsync</exception>
+  /// <inheritdoc cref="AsyncPeekable{T}.PeekAsync(int)" />
   public ValueTask<T[]> PeekAsync(int count)
     => peekable_.PeekAsync(count);
 
-  /// <summary>
-  ///   Try to get the next element without consuming it.
-  /// </summary>
-  /// <returns>
-  ///   Whether there is a next element, and the next element if there is one (<c>default</c> otherwise)
-  /// </returns>
-  /// <exception cref="ObjectDisposedException">The source has been released by a call to DisposeAsync</exception>
+  /// <inheritdoc cref="AsyncPeekable{T}.TryPeekAsync()" />
   public ValueTask<(bool Success, T Value)> TryPeekAsync()
     => peekable_.TryPeekAsync();
 
