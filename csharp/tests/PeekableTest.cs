@@ -41,21 +41,35 @@ public class PeekableTest
                 Throws.InstanceOf<InvalidOperationException>());
     Assert.That(peekable.Peek(3),
                 Is.Empty);
-    Assert.That(peekable.MoveNext(),
-                Is.False);
+    Assert.That(peekable,
+                Is.Empty);
   }
 
   [Test]
-  public void IsItsOwnEnumerator()
+  public void EnumeratorsDoNotOwnTheSource()
   {
-    using var peekable = new TrackedSource(3).AsPeekable();
+    var       source   = new TrackedSource(5);
+    using var peekable = source.AsPeekable();
 
-    Assert.That(peekable.GetEnumerator(),
-                Is.SameAs(peekable));
-    Assert.That(((IEnumerable<int>)peekable).GetEnumerator(),
-                Is.SameAs(peekable));
-    Assert.That(((IEnumerable)peekable).GetEnumerator(),
-                Is.SameAs(peekable));
+    var first  = peekable.GetEnumerator();
+    var second = peekable.GetEnumerator();
+    Assert.That(first,
+                Is.Not.SameAs(second));
+
+    Assert.That(first.MoveNext(),
+                Is.True);
+    first.Dispose();
+    Assert.That(source.DisposeCalls,
+                Is.Zero);
+
+    // The second enumerator shares the position of the first one
+    Assert.That(second.MoveNext(),
+                Is.True);
+    Assert.That(second.Current,
+                Is.EqualTo(1));
+    Assert.That(first.Current,
+                Is.Zero,
+                "Each enumerator has its own Current");
   }
 
   [Test]
@@ -122,21 +136,68 @@ public class PeekableTest
   }
 
   [Test]
-  public void PeekWhileEnumerating()
+  public void PartialEnumerationResumes()
   {
-    var       source   = new TrackedSource(10);
+    var       source   = new TrackedSource(7);
     using var peekable = source.AsPeekable();
 
+    Assert.That(peekable.Peek(2),
+                Is.EqualTo(new[]
+                           {
+                             0,
+                             1,
+                           }));
+    Assert.That(peekable.First(),
+                Is.Zero);
     Assert.That(peekable.Peek(),
+                Is.EqualTo(1),
+                "Peeked elements should survive a partial enumeration");
+    Assert.That(peekable.Take(2)
+                        .ToList(),
+                Is.EqualTo(new[]
+                           {
+                             1,
+                             2,
+                           }));
+
+    foreach (var x in peekable)
+    {
+      Assert.That(x,
+                  Is.EqualTo(3));
+      break;
+    }
+
+    Assert.That(peekable.ToList(),
+                Is.EqualTo(new[]
+                           {
+                             4,
+                             5,
+                             6,
+                           }));
+    Assert.That(source.GetEnumeratorCalls,
+                Is.EqualTo(1),
+                "The source should be enumerated only once");
+    Assert.That(source.DisposeCalls,
+                Is.EqualTo(1),
+                "The source should be released only when exhausted");
+  }
+
+  [Test]
+  public void PeekWhileEnumerating()
+  {
+    using var peekable   = new TrackedSource(10).AsPeekable();
+    using var enumerator = peekable.GetEnumerator();
+
+    Assert.That(enumerator.Peek(),
                 Is.Zero);
 
     for (var i = 0; i < 5; ++i)
     {
-      Assert.That(peekable.MoveNext(),
+      Assert.That(enumerator.MoveNext(),
                   Is.True);
-      Assert.That(peekable.Current,
+      Assert.That(enumerator.Current,
                   Is.EqualTo(i));
-      Assert.That(peekable.Peek(),
+      Assert.That(enumerator.Peek(),
                   Is.EqualTo(i + 1));
       Assert.That(peekable.Peek(2),
                   Is.EqualTo(new[]
@@ -146,41 +207,21 @@ public class PeekableTest
                              }));
     }
 
-    // foreach resumes at the current position
-    var rest = new List<int>();
-    foreach (var x in peekable)
-    {
-      rest.Add(x);
-      if (x == 7)
-      {
-        Assert.That(peekable.Peek(),
-                    Is.EqualTo(8));
-        break;
-      }
-    }
-
-    Assert.That(rest,
-                Is.EqualTo(new[]
-                           {
-                             5,
-                             6,
-                             7,
-                           }));
-
-    // Exiting the foreach disposed the peekable
-    Assert.That(source.DisposeCalls,
-                Is.EqualTo(1));
-    Assert.That(peekable.TryPeek(out _),
+    Assert.That(peekable.ToList(),
+                Is.EqualTo(Enumerable.Range(5,
+                                            5)));
+    Assert.That(enumerator.TryPeek(out _),
                 Is.False);
-    Assert.That(peekable.MoveNext(),
+    Assert.That(enumerator.MoveNext(),
                 Is.False);
   }
 
   [Test]
   public void Disposal()
   {
-    var source   = new TrackedSource(5);
-    var peekable = source.AsPeekable();
+    var source     = new TrackedSource(5);
+    var peekable   = source.AsPeekable();
+    var enumerator = peekable.GetEnumerator();
 
     Assert.That(peekable.Peek(2),
                 Has.Length.EqualTo(2));
@@ -190,18 +231,18 @@ public class PeekableTest
 
     Assert.That(source.DisposeCalls,
                 Is.EqualTo(1));
-
-    // A disposed peekable behaves as exhausted
     Assert.That(() => peekable.Peek(),
-                Throws.InstanceOf<InvalidOperationException>());
-    Assert.That(peekable.Peek(1),
-                Is.Empty);
-    Assert.That(peekable.TryPeek(out _),
-                Is.False);
-    Assert.That(peekable.MoveNext(),
-                Is.False);
-    Assert.That(source.MoveNextCalls,
-                Is.EqualTo(2));
+                Throws.InstanceOf<ObjectDisposedException>());
+    Assert.That(() => peekable.Peek(1),
+                Throws.InstanceOf<ObjectDisposedException>());
+    Assert.That(() => peekable.TryPeek(out _),
+                Throws.InstanceOf<ObjectDisposedException>());
+    Assert.That(() => peekable.ToList(),
+                Throws.InstanceOf<ObjectDisposedException>());
+    Assert.That(() => enumerator.MoveNext(),
+                Throws.InstanceOf<ObjectDisposedException>());
+    Assert.That(() => enumerator.Peek(),
+                Throws.InstanceOf<ObjectDisposedException>());
   }
 
   [Test]
@@ -216,18 +257,12 @@ public class PeekableTest
                 Is.EqualTo(1));
 
     // The exhausted source is not called anymore
-    Assert.That(peekable.TryPeek(out _),
-                Is.True);
-    for (var i = 0; i < 3; ++i)
-    {
-      Assert.That(peekable.MoveNext(),
-                  Is.True);
-    }
-
+    Assert.That(peekable.ToList(),
+                Has.Count.EqualTo(3));
     Assert.That(peekable.TryPeek(out _),
                 Is.False);
-    Assert.That(peekable.MoveNext(),
-                Is.False);
+    Assert.That(peekable,
+                Is.Empty);
     Assert.That(source.MoveNextCalls,
                 Is.EqualTo(4));
     Assert.That(source.DisposeCalls,
@@ -244,47 +279,48 @@ public class PeekableTest
                 Throws.InstanceOf<ApplicationException>());
 
     // Elements read before the error are still available
-    for (var i = 0; i < 3; ++i)
-    {
-      Assert.That(peekable.MoveNext(),
-                  Is.True);
-      Assert.That(peekable.Current,
-                  Is.EqualTo(i));
-    }
+    Assert.That(peekable.Take(3),
+                Is.EqualTo(new[]
+                           {
+                             0,
+                             1,
+                             2,
+                           }));
   }
 
   [Test]
   public void WrapEnumerator()
   {
     var source = new TrackedSource(5);
-    var peekable = source.GetEnumerator()
-                         .AsPeekable();
+    var enumerator = source.GetEnumerator()
+                           .AsPeekable();
 
-    Assert.That(peekable.Peek(),
+    Assert.That(enumerator.Peek(),
                 Is.Zero);
-    Assert.That(peekable.MoveNext(),
+    Assert.That(enumerator.MoveNext(),
                 Is.True);
-    Assert.That(peekable.Current,
+    Assert.That(enumerator.Current,
                 Is.Zero);
-    Assert.That(peekable.Peek(3),
+    Assert.That(enumerator.Peek(3),
                 Is.EqualTo(new[]
                            {
                              1,
                              2,
                              3,
                            }));
-    Assert.That(peekable.MoveNext(),
+    Assert.That(enumerator.MoveNext(),
                 Is.True);
-    Assert.That(peekable.Current,
+    Assert.That(enumerator.Current,
                 Is.EqualTo(1));
-    Assert.That(() => peekable.Reset(),
+    Assert.That(() => enumerator.Reset(),
                 Throws.InstanceOf<NotSupportedException>());
 
-    peekable.Dispose();
+    // An enumerator created from an enumerator owns it
+    enumerator.Dispose();
     Assert.That(source.DisposeCalls,
                 Is.EqualTo(1));
-    Assert.That(peekable.MoveNext(),
-                Is.False);
+    Assert.That(() => enumerator.MoveNext(),
+                Throws.InstanceOf<ObjectDisposedException>());
   }
 
   [Test]
@@ -311,18 +347,18 @@ public class PeekableTest
       Assert.That(peekable.Peek(count),
                   Is.EqualTo(expected.Take(count)));
 
-      var consume = random.Next(100);
-      for (var i = 0; i < consume && expected.Count > 0; ++i)
-      {
-        Assert.That(peekable.MoveNext(),
-                    Is.True);
-        Assert.That(peekable.Current,
-                    Is.EqualTo(expected.Dequeue()));
-      }
+      // Consume through a new partial enumeration each time
+      var consume = Math.Min(random.Next(100),
+                             expected.Count);
+      Assert.That(peekable.Take(consume),
+                  Is.EqualTo(Enumerable.Range(0,
+                                              consume)
+                                       .Select(_ => expected.Dequeue())
+                                       .ToList()));
     }
 
-    Assert.That(peekable.MoveNext(),
-                Is.False);
+    Assert.That(peekable,
+                Is.Empty);
   }
 
   [Test]
@@ -339,23 +375,41 @@ public class PeekableTest
     Assert.That(await peekable.PeekAsync(3)
                               .ConfigureAwait(false),
                 Is.Empty);
-    Assert.That(await peekable.MoveNextAsync()
+    Assert.That(await peekable.ToListAsync()
                               .ConfigureAwait(false),
-                Is.False);
+                Is.Empty);
   }
 
   [Test]
-  public async Task IsItsOwnEnumeratorAsync([Values] bool synchronous)
+  public async Task EnumeratorsDoNotOwnTheSourceAsync([Values] bool synchronous)
   {
-    await using var peekable = new TrackedSource(3)
-                               {
-                                 Synchronous = synchronous,
-                               }.AsPeekableAsync();
+    var source = new TrackedSource(5)
+                 {
+                   Synchronous = synchronous,
+                 };
+    await using var peekable = source.AsPeekableAsync();
 
-    Assert.That(peekable.GetAsyncEnumerator(),
-                Is.SameAs(peekable));
-    Assert.That(((IAsyncEnumerable<int>)peekable).GetAsyncEnumerator(),
-                Is.SameAs(peekable));
+    var first  = peekable.GetAsyncEnumerator();
+    var second = peekable.GetAsyncEnumerator();
+    Assert.That(first,
+                Is.Not.SameAs(second));
+
+    Assert.That(await first.MoveNextAsync()
+                           .ConfigureAwait(false),
+                Is.True);
+    await first.DisposeAsync()
+               .ConfigureAwait(false);
+    Assert.That(source.DisposeCalls,
+                Is.Zero);
+
+    Assert.That(await second.MoveNextAsync()
+                            .ConfigureAwait(false),
+                Is.True);
+    Assert.That(second.Current,
+                Is.EqualTo(1));
+    Assert.That(first.Current,
+                Is.Zero,
+                "Each enumerator has its own Current");
   }
 
   [Test]
@@ -416,7 +470,8 @@ public class PeekableTest
                               .ConfigureAwait(false),
                 Is.EqualTo(Enumerable.Range(0,
                                             5)));
-    Assert.That(() => peekable.PeekAsync(-1),
+    Assert.That(async () => await peekable.PeekAsync(-1)
+                                          .ConfigureAwait(false),
                 Throws.InstanceOf<ArgumentOutOfRangeException>());
     Assert.That(await peekable.ToListAsync()
                               .ConfigureAwait(false),
@@ -425,27 +480,82 @@ public class PeekableTest
   }
 
   [Test]
-  public async Task PeekWhileEnumeratingAsync([Values] bool synchronous)
+  public async Task PartialEnumerationResumesAsync([Values] bool synchronous)
   {
-    var source = new TrackedSource(10)
+    var source = new TrackedSource(7)
                  {
                    Synchronous = synchronous,
                  };
     await using var peekable = source.AsPeekableAsync();
 
+    Assert.That(await peekable.PeekAsync(2)
+                              .ConfigureAwait(false),
+                Is.EqualTo(new[]
+                           {
+                             0,
+                             1,
+                           }));
+    Assert.That(await peekable.FirstAsync()
+                              .ConfigureAwait(false),
+                Is.Zero);
     Assert.That(await peekable.PeekAsync()
                               .ConfigureAwait(false),
+                Is.EqualTo(1),
+                "Peeked elements should survive a partial enumeration");
+    Assert.That(await peekable.Take(2)
+                              .ToListAsync()
+                              .ConfigureAwait(false),
+                Is.EqualTo(new[]
+                           {
+                             1,
+                             2,
+                           }));
+
+    await foreach (var x in peekable)
+    {
+      Assert.That(x,
+                  Is.EqualTo(3));
+      break;
+    }
+
+    Assert.That(await peekable.ToListAsync()
+                              .ConfigureAwait(false),
+                Is.EqualTo(new[]
+                           {
+                             4,
+                             5,
+                             6,
+                           }));
+    Assert.That(source.GetEnumeratorCalls,
+                Is.EqualTo(1),
+                "The source should be enumerated only once");
+    Assert.That(source.DisposeCalls,
+                Is.EqualTo(1),
+                "The source should be released only when exhausted");
+  }
+
+  [Test]
+  public async Task PeekWhileEnumeratingAsync([Values] bool synchronous)
+  {
+    await using var peekable = new TrackedSource(10)
+                               {
+                                 Synchronous = synchronous,
+                               }.AsPeekableAsync();
+    await using var enumerator = peekable.GetAsyncEnumerator();
+
+    Assert.That(await enumerator.PeekAsync()
+                                .ConfigureAwait(false),
                 Is.Zero);
 
     for (var i = 0; i < 5; ++i)
     {
-      Assert.That(await peekable.MoveNextAsync()
-                                .ConfigureAwait(false),
+      Assert.That(await enumerator.MoveNextAsync()
+                                  .ConfigureAwait(false),
                   Is.True);
-      Assert.That(peekable.Current,
+      Assert.That(enumerator.Current,
                   Is.EqualTo(i));
-      Assert.That(await peekable.PeekAsync()
-                                .ConfigureAwait(false),
+      Assert.That(await enumerator.PeekAsync()
+                                  .ConfigureAwait(false),
                   Is.EqualTo(i + 1));
       Assert.That(await peekable.PeekAsync(2)
                                 .ConfigureAwait(false),
@@ -456,34 +566,15 @@ public class PeekableTest
                              }));
     }
 
-    var rest = new List<int>();
-    await foreach (var x in peekable)
-    {
-      rest.Add(x);
-      if (x == 7)
-      {
-        Assert.That(await peekable.PeekAsync()
-                                  .ConfigureAwait(false),
-                    Is.EqualTo(8));
-        break;
-      }
-    }
-
-    Assert.That(rest,
-                Is.EqualTo(new[]
-                           {
-                             5,
-                             6,
-                             7,
-                           }));
-
-    Assert.That(source.DisposeCalls,
-                Is.EqualTo(1));
-    Assert.That((await peekable.TryPeekAsync()
-                               .ConfigureAwait(false)).Success,
-                Is.False);
-    Assert.That(await peekable.MoveNextAsync()
+    Assert.That(await peekable.ToListAsync()
                               .ConfigureAwait(false),
+                Is.EqualTo(Enumerable.Range(5,
+                                            5)));
+    Assert.That((await enumerator.TryPeekAsync()
+                                 .ConfigureAwait(false)).Success,
+                Is.False);
+    Assert.That(await enumerator.MoveNextAsync()
+                                .ConfigureAwait(false),
                 Is.False);
   }
 
@@ -494,7 +585,8 @@ public class PeekableTest
                  {
                    Synchronous = synchronous,
                  };
-    var peekable = source.AsPeekableAsync();
+    var peekable   = source.AsPeekableAsync();
+    var enumerator = peekable.GetAsyncEnumerator();
 
     Assert.That(await peekable.PeekAsync(2)
                               .ConfigureAwait(false),
@@ -509,18 +601,19 @@ public class PeekableTest
                 Is.EqualTo(1));
     Assert.That(async () => await peekable.PeekAsync()
                                           .ConfigureAwait(false),
-                Throws.InstanceOf<InvalidOperationException>());
-    Assert.That(await peekable.PeekAsync(1)
-                              .ConfigureAwait(false),
-                Is.Empty);
-    Assert.That((await peekable.TryPeekAsync()
-                               .ConfigureAwait(false)).Success,
-                Is.False);
-    Assert.That(await peekable.MoveNextAsync()
-                              .ConfigureAwait(false),
-                Is.False);
-    Assert.That(source.MoveNextCalls,
-                Is.EqualTo(2));
+                Throws.InstanceOf<ObjectDisposedException>());
+    Assert.That(async () => await peekable.PeekAsync(1)
+                                          .ConfigureAwait(false),
+                Throws.InstanceOf<ObjectDisposedException>());
+    Assert.That(async () => await peekable.TryPeekAsync()
+                                          .ConfigureAwait(false),
+                Throws.InstanceOf<ObjectDisposedException>());
+    Assert.That(async () => await peekable.ToListAsync()
+                                          .ConfigureAwait(false),
+                Throws.InstanceOf<ObjectDisposedException>());
+    Assert.That(async () => await enumerator.MoveNextAsync()
+                                            .ConfigureAwait(false),
+                Throws.InstanceOf<ObjectDisposedException>());
   }
 
   [Test]
@@ -559,14 +652,16 @@ public class PeekableTest
                                           .ConfigureAwait(false),
                 Throws.InstanceOf<ApplicationException>());
 
-    for (var i = 0; i < 3; ++i)
-    {
-      Assert.That(await peekable.MoveNextAsync()
-                                .ConfigureAwait(false),
-                  Is.True);
-      Assert.That(peekable.Current,
-                  Is.EqualTo(i));
-    }
+    // Elements read before the error are still available
+    Assert.That(await peekable.Take(3)
+                              .ToListAsync()
+                              .ConfigureAwait(false),
+                Is.EqualTo(new[]
+                           {
+                             0,
+                             1,
+                             2,
+                           }));
   }
 
   [Test]
@@ -576,44 +671,46 @@ public class PeekableTest
                  {
                    Synchronous = synchronous,
                  };
-    var peekable = source.GetAsyncEnumerator()
-                         .AsPeekableAsync();
+    var enumerator = source.GetAsyncEnumerator()
+                           .AsPeekableAsync();
 
-    Assert.That(await peekable.PeekAsync()
-                              .ConfigureAwait(false),
+    Assert.That(await enumerator.PeekAsync()
+                                .ConfigureAwait(false),
                 Is.Zero);
-    Assert.That(await peekable.MoveNextAsync()
-                              .ConfigureAwait(false),
+    Assert.That(await enumerator.MoveNextAsync()
+                                .ConfigureAwait(false),
                 Is.True);
-    Assert.That(peekable.Current,
+    Assert.That(enumerator.Current,
                 Is.Zero);
-    Assert.That(await peekable.PeekAsync(3)
-                              .ConfigureAwait(false),
+    Assert.That(await enumerator.PeekAsync(3)
+                                .ConfigureAwait(false),
                 Is.EqualTo(new[]
                            {
                              1,
                              2,
                              3,
                            }));
-    Assert.That(await peekable.MoveNextAsync()
-                              .ConfigureAwait(false),
+    Assert.That(await enumerator.MoveNextAsync()
+                                .ConfigureAwait(false),
                 Is.True);
-    Assert.That(peekable.Current,
+    Assert.That(enumerator.Current,
                 Is.EqualTo(1));
 
-    await peekable.DisposeAsync()
-                  .ConfigureAwait(false);
+    // An enumerator created from an enumerator owns it
+    await enumerator.DisposeAsync()
+                    .ConfigureAwait(false);
     Assert.That(source.DisposeCalls,
                 Is.EqualTo(1));
-    Assert.That(await peekable.MoveNextAsync()
-                              .ConfigureAwait(false),
-                Is.False);
+    Assert.That(async () => await enumerator.MoveNextAsync()
+                                            .ConfigureAwait(false),
+                Throws.InstanceOf<ObjectDisposedException>());
   }
 
   [Test]
   public async Task SourceCancellationTokenAsync([Values] bool synchronous)
   {
-    using var cts = new CancellationTokenSource();
+    using var cts   = new CancellationTokenSource();
+    using var other = new CancellationTokenSource();
     var source = new TrackedSource(5)
                  {
                    Synchronous = synchronous,
@@ -621,13 +718,12 @@ public class PeekableTest
 
     await using (var peekable = source.AsPeekableAsync(cts.Token))
     {
-      using var other = new CancellationTokenSource();
       Assert.That(await CollectAsync(peekable.WithCancellation(other.Token))
                     .ConfigureAwait(false),
                   Has.Count.EqualTo(5));
       Assert.That(source.CancellationToken,
                   Is.EqualTo(cts.Token),
-                  "The construction token should have priority");
+                  "The construction token should be given to the source");
     }
 
     source = new TrackedSource(5)
@@ -636,29 +732,12 @@ public class PeekableTest
              };
     await using (var peekable = source.AsPeekableAsync())
     {
-      Assert.That(await CollectAsync(peekable.WithCancellation(cts.Token))
-                    .ConfigureAwait(false),
-                  Has.Count.EqualTo(5));
-      Assert.That(source.CancellationToken,
-                  Is.EqualTo(cts.Token),
-                  "The enumeration token should be used when none was given at construction");
-    }
-
-    source = new TrackedSource(5)
-             {
-               Synchronous = synchronous,
-             };
-    await using (var peekable = source.AsPeekableAsync())
-    {
-      Assert.That(await peekable.PeekAsync()
-                                .ConfigureAwait(false),
-                  Is.Zero);
-      Assert.That(await CollectAsync(peekable.WithCancellation(cts.Token))
+      Assert.That(await CollectAsync(peekable.WithCancellation(other.Token))
                     .ConfigureAwait(false),
                   Has.Count.EqualTo(5));
       Assert.That(source.CancellationToken,
                   Is.EqualTo(CancellationToken.None),
-                  "The enumeration token cannot be given to a source already started");
+                  "An enumeration token should not be given to the source");
     }
   }
 
@@ -692,8 +771,18 @@ public class PeekableTest
                              0,
                              1,
                            }));
+
+    // Cancelling an enumeration only stops this enumeration
     Assert.That(source.DisposeCalls,
-                Is.EqualTo(1));
+                Is.Zero);
+    Assert.That(await peekable.ToListAsync()
+                              .ConfigureAwait(false),
+                Is.EqualTo(new[]
+                           {
+                             2,
+                             3,
+                             4,
+                           }));
   }
 
   [Test]
@@ -707,14 +796,9 @@ public class PeekableTest
     using var cts      = new CancellationTokenSource();
     cts.Cancel();
 
-    ValueTask<bool> moveNext = default;
-    Assert.That(() =>
-                {
-                  moveNext = peekable.GetAsyncEnumerator(cts.Token)
-                                     .MoveNextAsync();
-                },
-                Throws.Nothing,
-                "Cancellation should be reported through the returned task");
+    var moveNext = CallWithoutThrowing(() => peekable.GetAsyncEnumerator(cts.Token)
+                                                     .MoveNextAsync()
+                                                     .AsTask());
     Assert.That(moveNext.IsCanceled,
                 Is.True);
     Assert.That(source.MoveNextCalls,
@@ -727,7 +811,8 @@ public class PeekableTest
     // Source failing synchronously on its first element
     foreach (var operation in new Func<AsyncPeekable<int>, Task>[]
                               {
-                                p => p.MoveNextAsync()
+                                p => p.GetAsyncEnumerator()
+                                      .MoveNextAsync()
                                       .AsTask(),
                                 p => p.PeekAsync()
                                       .AsTask(),
@@ -776,6 +861,13 @@ public class PeekableTest
                                                       .AsTask());
     Assert.That(dispose.Exception!.InnerException,
                 Is.InstanceOf<ApplicationException>());
+
+    // Disposed
+    var disposed = CallWithoutThrowing(() => disposable.GetAsyncEnumerator()
+                                                       .MoveNextAsync()
+                                                       .AsTask());
+    Assert.That(disposed.Exception!.InnerException,
+                Is.InstanceOf<ObjectDisposedException>());
   }
 
   [Test]
@@ -795,18 +887,6 @@ public class PeekableTest
                 Is.True);
   }
 
-  private static Task CallWithoutThrowing(Func<Task> call)
-  {
-    Task? task = null;
-    Assert.That(() =>
-                {
-                  task = call();
-                },
-                Throws.Nothing,
-                "The error should be reported through the returned task");
-    return task!;
-  }
-
   [Test]
   public void SynchronousCompletion()
   {
@@ -814,7 +894,8 @@ public class PeekableTest
                  {
                    Synchronous = true,
                  };
-    var peekable = source.AsPeekableAsync();
+    var peekable   = source.AsPeekableAsync();
+    var enumerator = peekable.GetAsyncEnumerator();
 
     AssertSync(peekable.TryPeekAsync(),
                (true, 0));
@@ -827,17 +908,17 @@ public class PeekableTest
                  1,
                });
 
-    // Consume a buffered element, then one read directly from the source
+    // Consume buffered elements, then one read directly from the source
     for (var i = 0; i < 3; ++i)
     {
-      AssertSync(peekable.MoveNextAsync(),
+      AssertSync(enumerator.MoveNextAsync(),
                  true);
-      Assert.That(peekable.Current,
+      Assert.That(enumerator.Current,
                   Is.EqualTo(i));
     }
 
     // Exhaust the source
-    AssertSync(peekable.PeekAsync(10),
+    AssertSync(enumerator.PeekAsync(10),
                new[]
                {
                  3,
@@ -846,8 +927,11 @@ public class PeekableTest
     Assert.That(source.DisposeCalls,
                 Is.EqualTo(1));
 
-    var dispose = peekable.DisposeAsync();
-    Assert.That(dispose.IsCompletedSuccessfully,
+    Assert.That(enumerator.DisposeAsync()
+                          .IsCompletedSuccessfully,
+                Is.True);
+    Assert.That(peekable.DisposeAsync()
+                        .IsCompletedSuccessfully,
                 Is.True);
   }
 
@@ -859,6 +943,18 @@ public class PeekableTest
                 "The operation should complete synchronously");
     Assert.That(task.Result,
                 Is.EqualTo(expected));
+  }
+
+  private static Task CallWithoutThrowing(Func<Task> call)
+  {
+    Task? task = null;
+    Assert.That(() =>
+                {
+                  task = call();
+                },
+                Throws.Nothing,
+                "The error should be reported through the returned task");
+    return task!;
   }
 
   private static async Task<List<int>> CollectAsync(ConfiguredCancelableAsyncEnumerable<int> enumerable)

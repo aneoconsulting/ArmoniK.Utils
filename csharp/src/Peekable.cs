@@ -24,25 +24,22 @@ using JetBrains.Annotations;
 namespace ArmoniK.Utils;
 
 /// <summary>
-///   Enumerable and enumerator over a single enumeration of a source, that can peek at upcoming elements without
-///   consuming them.
+///   Enumerable over a single enumeration of a source, that can peek at upcoming elements without consuming them.
 /// </summary>
 /// <remarks>
 ///   <para>
-///     Like LINQ iterators, a <see cref="Peekable{T}" /> is its own enumerator: <see cref="GetEnumerator" /> returns
-///     the instance itself. Elements are consumed by <see cref="MoveNext" />, either directly or through a
-///     <c>foreach</c>.
-///   </para>
-///   <para>
-///     The source is enumerated at most once, lazily, on the first peek or <see cref="MoveNext" />.
+///     The source is enumerated at most once, lazily, on the first peek or enumeration.
 ///     Peeked elements are buffered until they are consumed.
-///     Peeking is relative to the current position: before the first <see cref="MoveNext" />, <see cref="Peek()" />
-///     returns the first element.
 ///   </para>
 ///   <para>
-///     Disposing releases the source and the buffered elements, after which the instance behaves as exhausted.
-///     As <c>foreach</c> disposes its enumerator, this happens at the end of a <c>foreach</c>, including when exiting
-///     it early (e.g. with <c>break</c>).
+///     Elements are consumed by enumerating the <see cref="Peekable{T}" />. All its enumerators share the same position:
+///     a partial enumeration (e.g. <c>First()</c>, <c>Take(n)</c>, or <c>break</c> in a <c>foreach</c>) leaves the
+///     remaining elements available, and the next enumeration resumes from there.
+///   </para>
+///   <para>
+///     The <see cref="Peekable{T}" /> owns the source: disposing it releases the source, whereas disposing its
+///     enumerators does not. The source is also released as soon as it is exhausted.
+///     Once disposed, any operation throws <see cref="ObjectDisposedException" />.
 ///   </para>
 ///   <para>
 ///     This class is not thread-safe.
@@ -50,38 +47,100 @@ namespace ArmoniK.Utils;
 /// </remarks>
 /// <typeparam name="T">Type of the elements</typeparam>
 [PublicAPI]
-public sealed class Peekable<T> : IEnumerable<T>, IEnumerator<T>
+public sealed class Peekable<T> : IEnumerable<T>, IDisposable
 {
-  private readonly Queue<T>        buffer_ = new();
-  private          bool            completed_;
-  private          T               current_ = default!;
-  private          IEnumerator<T>? enumerator_;
-  private          IEnumerable<T>? source_;
+  private readonly PeekBuffer<T> buffer_;
 
   /// <summary>
   ///   Create a peekable over <paramref name="source" />.
   /// </summary>
   /// <param name="source">Elements to enumerate, <c>null</c> is treated as empty</param>
   public Peekable(IEnumerable<T>? source)
-  {
-    source_    = source;
-    completed_ = source is null;
-  }
+    => buffer_ = new PeekBuffer<T>(source,
+                                   null);
 
   /// <summary>
-  ///   Create a peekable over the remaining elements of <paramref name="enumerator" />.
+  ///   Release the source and the buffered elements.
   /// </summary>
-  /// <param name="enumerator">Enumerator to wrap, it is disposed when the peekable is disposed</param>
-  public Peekable(IEnumerator<T> enumerator)
-    => enumerator_ = enumerator ?? throw new ArgumentNullException(nameof(enumerator));
+  public void Dispose()
+    => buffer_.Dispose();
 
   /// <inheritdoc cref="GetEnumerator" />
   IEnumerator<T> IEnumerable<T>.GetEnumerator()
-    => this;
+    => GetEnumerator();
 
   /// <inheritdoc cref="GetEnumerator" />
   IEnumerator IEnumerable.GetEnumerator()
-    => this;
+    => GetEnumerator();
+
+  /// <summary>
+  ///   Get an enumerator that consumes the remaining elements.
+  /// </summary>
+  /// <remarks>
+  ///   The enumerator shares its position with this <see cref="Peekable{T}" /> and all its other enumerators.
+  ///   Disposing it does not release the source.
+  /// </remarks>
+  /// <returns>A peekable enumerator over the remaining elements</returns>
+  public PeekableEnumerator<T> GetEnumerator()
+    => new(buffer_,
+           false);
+
+  /// <inheritdoc cref="PeekableEnumerator{T}.Peek()" />
+  public T Peek()
+    => buffer_.Peek();
+
+  /// <inheritdoc cref="PeekableEnumerator{T}.Peek(int)" />
+  public T[] Peek(int count)
+    => buffer_.Peek(count);
+
+  /// <inheritdoc cref="PeekableEnumerator{T}.TryPeek(out T)" />
+  public bool TryPeek(out T value)
+    => buffer_.TryPeek(out value);
+}
+
+/// <summary>
+///   Enumerator that can peek at upcoming elements without consuming them.
+/// </summary>
+/// <remarks>
+///   <para>
+///     Peeked elements are buffered and returned by subsequent calls to <see cref="MoveNext" />.
+///     Peeking is relative to the current position: before the first <see cref="MoveNext" />, <see cref="Peek()" />
+///     returns the first element.
+///   </para>
+///   <para>
+///     An enumerator obtained from <see cref="Peekable{T}.GetEnumerator" /> shares its position with the
+///     <see cref="Peekable{T}" />, and disposing it does not release the source.
+///     An enumerator created from an <see cref="IEnumerator{T}" /> owns it, and disposing it releases it.
+///   </para>
+///   <para>
+///     This class is not thread-safe.
+///   </para>
+/// </remarks>
+/// <typeparam name="T">Type of the elements</typeparam>
+[PublicAPI]
+public sealed class PeekableEnumerator<T> : IEnumerator<T>
+{
+  private readonly PeekBuffer<T> buffer_;
+  private readonly bool          ownsBuffer_;
+  private          T             current_ = default!;
+
+  /// <summary>
+  ///   Create a peekable enumerator over the remaining elements of <paramref name="enumerator" />.
+  /// </summary>
+  /// <param name="enumerator">Enumerator to wrap, it is disposed when this enumerator is disposed</param>
+  public PeekableEnumerator(IEnumerator<T> enumerator)
+    : this(new PeekBuffer<T>(null,
+                             enumerator ?? throw new ArgumentNullException(nameof(enumerator))),
+           true)
+  {
+  }
+
+  internal PeekableEnumerator(PeekBuffer<T> buffer,
+                              bool          ownsBuffer)
+  {
+    buffer_     = buffer;
+    ownsBuffer_ = ownsBuffer;
+  }
 
   /// <inheritdoc />
   public T Current
@@ -92,16 +151,16 @@ public sealed class Peekable<T> : IEnumerable<T>, IEnumerator<T>
     => current_;
 
   /// <inheritdoc />
+  /// <exception cref="ObjectDisposedException">The source has been released by a call to Dispose</exception>
   public bool MoveNext()
   {
-    // Fast path: nothing has been peeked, read directly from the source without buffering
-    if (buffer_.Count == 0)
+    if (buffer_.TryTake(out current_))
     {
-      return TryMoveNext(out current_);
+      return true;
     }
 
-    current_ = buffer_.Dequeue();
-    return true;
+    current_ = default!;
+    return false;
   }
 
   /// <summary>
@@ -112,40 +171,24 @@ public sealed class Peekable<T> : IEnumerable<T>, IEnumerator<T>
     => throw new NotSupportedException();
 
   /// <summary>
-  ///   Release the source and the buffered elements. The instance then behaves as exhausted.
+  ///   Release the source, if this enumerator owns it.
   /// </summary>
   public void Dispose()
   {
-    completed_ = true;
-    current_   = default!;
-    source_    = null;
-    buffer_.Clear();
-
-    var enumerator = enumerator_;
-    enumerator_ = null;
-    enumerator?.Dispose();
+    if (ownsBuffer_)
+    {
+      buffer_.Dispose();
+    }
   }
-
-  /// <summary>
-  ///   Get the enumerator, which is this instance.
-  /// </summary>
-  /// <remarks>
-  ///   The enumeration resumes at the current position.
-  ///   Disposing the enumerator (as <c>foreach</c> does) disposes this instance.
-  /// </remarks>
-  /// <returns>This instance</returns>
-  public Peekable<T> GetEnumerator()
-    => this;
 
   /// <summary>
   ///   Get the next element without consuming it.
   /// </summary>
   /// <returns>The next element</returns>
   /// <exception cref="InvalidOperationException">There are no more elements</exception>
+  /// <exception cref="ObjectDisposedException">The source has been released by a call to Dispose</exception>
   public T Peek()
-    => TryPeek(out var value)
-         ? value
-         : throw new InvalidOperationException("There are no more elements to peek");
+    => buffer_.Peek();
 
   /// <summary>
   ///   Get up to <paramref name="count" /> next elements without consuming them.
@@ -155,6 +198,61 @@ public sealed class Peekable<T> : IEnumerable<T>, IEnumerator<T>
   ///   The next elements. If there are less than <paramref name="count" /> remaining elements, all of them are returned.
   /// </returns>
   /// <exception cref="ArgumentOutOfRangeException"><paramref name="count" /> is negative</exception>
+  /// <exception cref="ObjectDisposedException">The source has been released by a call to Dispose</exception>
+  public T[] Peek(int count)
+    => buffer_.Peek(count);
+
+  /// <summary>
+  ///   Try to get the next element without consuming it.
+  /// </summary>
+  /// <param name="value">The next element if there is one, <c>default</c> otherwise</param>
+  /// <returns>Whether there is a next element</returns>
+  /// <exception cref="ObjectDisposedException">The source has been released by a call to Dispose</exception>
+  public bool TryPeek(out T value)
+    => buffer_.TryPeek(out value);
+}
+
+/// <summary>
+///   Lookahead buffer over a single enumeration, shared by a <see cref="Peekable{T}" /> and its enumerators.
+/// </summary>
+internal sealed class PeekBuffer<T> : IDisposable
+{
+  private readonly Queue<T>        buffer_ = new();
+  private          bool            completed_;
+  private          bool            disposed_;
+  private          IEnumerator<T>? enumerator_;
+  private          IEnumerable<T>? source_;
+
+  public PeekBuffer(IEnumerable<T>? source,
+                    IEnumerator<T>? enumerator)
+  {
+    source_     = source;
+    enumerator_ = enumerator;
+    completed_  = source is null && enumerator is null;
+  }
+
+  public void Dispose()
+  {
+    if (disposed_)
+    {
+      return;
+    }
+
+    disposed_  = true;
+    completed_ = true;
+    source_    = null;
+    buffer_.Clear();
+
+    var enumerator = enumerator_;
+    enumerator_ = null;
+    enumerator?.Dispose();
+  }
+
+  public T Peek()
+    => TryPeek(out var value)
+         ? value
+         : throw new InvalidOperationException("There are no more elements to peek");
+
   public T[] Peek(int count)
   {
     if (count < 0)
@@ -168,11 +266,6 @@ public sealed class Peekable<T> : IEnumerable<T>, IEnumerator<T>
                   .ToArray();
   }
 
-  /// <summary>
-  ///   Try to get the next element without consuming it.
-  /// </summary>
-  /// <param name="value">The next element if there is one, <c>default</c> otherwise</param>
-  /// <returns>Whether there is a next element</returns>
   public bool TryPeek(out T value)
   {
     if (Fill(1) == 0)
@@ -185,10 +278,26 @@ public sealed class Peekable<T> : IEnumerable<T>, IEnumerator<T>
     return true;
   }
 
+  public bool TryTake(out T value)
+  {
+    ThrowIfDisposed();
+
+    if (buffer_.Count > 0)
+    {
+      value = buffer_.Dequeue();
+      return true;
+    }
+
+    // Nothing has been peeked, read directly from the source without buffering
+    return TryMoveNext(out value);
+  }
+
   // Buffer elements until there are at least count of them or the source is exhausted.
   // Returns the number of buffered elements, capped to count.
   private int Fill(int count)
   {
+    ThrowIfDisposed();
+
     while (buffer_.Count < count && TryMoveNext(out var value))
     {
       buffer_.Enqueue(value);
@@ -226,5 +335,13 @@ public sealed class Peekable<T> : IEnumerable<T>, IEnumerator<T>
 
     value = default!;
     return false;
+  }
+
+  private void ThrowIfDisposed()
+  {
+    if (disposed_)
+    {
+      throw new ObjectDisposedException(nameof(Peekable<>));
+    }
   }
 }
