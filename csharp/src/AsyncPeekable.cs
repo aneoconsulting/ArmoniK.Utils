@@ -195,13 +195,23 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
   /// </returns>
   /// <exception cref="ObjectDisposedException">The source has been released by a call to DisposeAsync</exception>
   public ValueTask<(bool Success, T Value)> TryPeekAsync()
+    => TryFirstAsync(false);
+
+  // Consume the next element, used by the enumerators. Never throws: errors are reported through the returned task.
+  internal ValueTask<(bool Success, T Value)> TryTakeAsync()
+    => TryFirstAsync(true);
+
+  // Get the next element, and consume it if consume is true. Never throws: errors are reported through the returned task.
+  private ValueTask<(bool Success, T Value)> TryFirstAsync(bool consume)
   {
     try
     {
       var fill = FillAsync(1);
       return fill.TryGetSync(out var n)
-               ? new ValueTask<(bool Success, T Value)>(TryPeekFirst(n))
-               : Core(fill);
+               ? new ValueTask<(bool Success, T Value)>(TryFirst(n,
+                                                                 consume))
+               : Core(fill,
+                      consume);
     }
     catch (OperationCanceledException ex)
     {
@@ -212,48 +222,11 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
       return ValueTaskExt.FromException<(bool Success, T Value)>(ex);
     }
 
-    async ValueTask<(bool Success, T Value)> Core(ValueTask<int> pending)
-      => TryPeekFirst(await pending.ConfigureAwait(false));
+    async ValueTask<(bool Success, T Value)> Core(ValueTask<int> pending,
+                                                  bool           consume)
+      => TryFirst(await pending.ConfigureAwait(false),
+                  consume);
   }
-
-  // Consume the next element, used by the enumerators. Never throws: errors are reported through the returned task.
-  internal ValueTask<(bool Success, T Value)> TryTakeAsync()
-  {
-    try
-    {
-      var buffer = Buffer;
-      if (buffer.Count > 0)
-      {
-        return new ValueTask<(bool Success, T Value)>((true, buffer.Dequeue()));
-      }
-
-      // Nothing has been peeked, read directly from the source without buffering
-      var moveNext = MoveSourceAsync();
-      return moveNext.TryGetSync(out var hasNext)
-               ? new ValueTask<(bool Success, T Value)>(Taken(hasNext))
-               : Core(moveNext);
-    }
-    catch (OperationCanceledException ex)
-    {
-      return ValueTaskExt.FromCanceled<(bool Success, T Value)>(ex);
-    }
-    catch (Exception ex)
-    {
-      return ValueTaskExt.FromException<(bool Success, T Value)>(ex);
-    }
-
-    async ValueTask<(bool Success, T Value)> Core(ValueTask<bool> pending)
-      => Taken(await pending.ConfigureAwait(false));
-  }
-
-  // Wrap an exception thrown synchronously into a failed task, as an async method would do:
-  // an OperationCanceledException gives a cancelled task, any other exception a faulted one.
-  // Unlike Task.FromCanceled, TrySetCanceled does not require the token to be cancelled.
-
-  private (bool Success, T Value) Taken(bool hasNext)
-    => hasNext
-         ? (true, enumerator_!.Current)
-         : (false, default!);
 
   private T PeekFirst(int buffered)
     => buffered > 0
@@ -264,9 +237,12 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
     => Buffer.Take(buffered)
              .ToArray();
 
-  private (bool Success, T Value) TryPeekFirst(int buffered)
+  private (bool Success, T Value) TryFirst(int  buffered,
+                                           bool consume)
     => buffered > 0
-         ? (true, Buffer.Peek())
+         ? (true, consume
+                    ? Buffer.Dequeue()
+                    : Buffer.Peek())
          : (false, default!);
 
   // Buffer elements until there are at least count of them or the source is exhausted.

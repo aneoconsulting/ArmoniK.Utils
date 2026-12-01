@@ -826,7 +826,7 @@ public class PeekableTest
                  1,
                });
 
-    // Consume buffered elements, then one read directly from the source
+    // Consume buffered elements, then one not peeked yet
     for (var i = 0; i < 3; ++i)
     {
       AssertSync(enumerator.MoveNextAsync(),

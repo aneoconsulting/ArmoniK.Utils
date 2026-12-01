@@ -141,6 +141,17 @@ public sealed class Peekable<T> : IEnumerable<T>, IDisposable
   /// <returns>Whether there is a next element</returns>
   /// <exception cref="ObjectDisposedException">The source has been released by a call to Dispose</exception>
   public bool TryPeek(out T value)
+    => TryFirst(false,
+                out value);
+
+  // Consume the next element, used by the enumerators
+  internal bool TryTake(out T value)
+    => TryFirst(true,
+                out value);
+
+  // Get the next element, and consume it if consume is true
+  private bool TryFirst(bool  consume,
+                        out T value)
   {
     if (Fill(1) == 0)
     {
@@ -148,22 +159,10 @@ public sealed class Peekable<T> : IEnumerable<T>, IDisposable
       return false;
     }
 
-    value = Buffer.Peek();
+    value = consume
+              ? Buffer.Dequeue()
+              : Buffer.Peek();
     return true;
-  }
-
-  // Consume the next element, used by the enumerators
-  internal bool TryTake(out T value)
-  {
-    var buffer = Buffer;
-    if (buffer.Count > 0)
-    {
-      value = buffer.Dequeue();
-      return true;
-    }
-
-    // Nothing has been peeked, read directly from the source without buffering
-    return TryMoveNext(out value);
   }
 
   // Buffer elements until there are at least count of them or the source is exhausted.
