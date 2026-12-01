@@ -33,6 +33,18 @@ namespace ArmoniK.Utils;
 ///     Peeked elements are buffered until they are consumed.
 ///   </para>
 ///   <para>
+///     As the enumerator of the source is obtained at construction, the source should not be modified afterwards:
+///     changes made to a collection after the construction are handled by its enumerator, which may throw (e.g.
+///     <see cref="List{T}" /> throws <see cref="InvalidOperationException" /> as the collection was modified) or
+///     ignore them.
+///   </para>
+///   <para>
+///     An error of the source is thrown by the peek or enumeration step that reads it.
+///     The source is not enumerated past an error: the elements buffered before it remain available, but the next
+///     reads go to the enumerator of the source that failed, which usually reports the end of the sequence (as
+///     iterators do). The following elements are then lost.
+///   </para>
+///   <para>
 ///     Elements are consumed by enumerating the <see cref="Peekable{T}" />. All its enumerators share the same position:
 ///     a partial enumeration (e.g. <c>First()</c>, <c>Take(n)</c>, or <c>break</c> in a <c>foreach</c>) leaves the
 ///     remaining elements available, and the next enumeration resumes from there.

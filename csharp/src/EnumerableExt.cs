@@ -293,8 +293,10 @@ public static class EnumerableExt
   ///   Wrap an enumerable so that upcoming elements can be peeked at without being consumed.
   /// </summary>
   /// <remarks>
-  ///   The source is enumerated at most once. Enumerating the result consumes the elements, and a partial enumeration
-  ///   is resumed by the next one. Disposing the result releases the source. See <see cref="Peekable{T}" /> for details.
+  ///   The source is enumerated at most once. Its enumerator is obtained immediately, so the source should not be
+  ///   modified afterwards: changes made to a collection may make the enumeration throw, or be ignored.
+  ///   Enumerating the result consumes the elements, and a partial enumeration is resumed by the next one.
+  ///   Disposing the result releases the source. See <see cref="Peekable{T}" /> for details.
   /// </remarks>
   /// <param name="source">Elements to enumerate, <c>null</c> is treated as empty</param>
   /// <typeparam name="T">Type of the elements</typeparam>
@@ -307,9 +309,10 @@ public static class EnumerableExt
   ///   Wrap an async enumerable so that upcoming elements can be peeked at without being consumed.
   /// </summary>
   /// <remarks>
-  ///   The source is enumerated at most once. Enumerating the result consumes the elements, and a partial enumeration
-  ///   is resumed by the next one. Disposing the result releases the source. See <see cref="AsyncPeekable{T}" /> for
-  ///   details.
+  ///   The source is enumerated at most once. Its enumerator is obtained immediately, so the source should not be
+  ///   modified afterwards: changes made to an underlying collection may make the enumeration fail, or be ignored.
+  ///   Enumerating the result consumes the elements, and a partial enumeration is resumed by the next one.
+  ///   Disposing the result releases the source. See <see cref="AsyncPeekable{T}" /> for details.
   /// </remarks>
   /// <param name="source">Elements to enumerate, <c>null</c> is treated as empty</param>
   /// <param name="cancellationToken">Token given to the underlying enumerator of <paramref name="source" /></param>
