@@ -100,13 +100,26 @@ public sealed class Peekable<T> : IEnumerable<T>, IDisposable
   public PeekableEnumerator<T> GetEnumerator()
     => new(this);
 
-  /// <inheritdoc cref="PeekableEnumerator{T}.Peek()" />
+  /// <summary>
+  ///   Get the next element without consuming it.
+  /// </summary>
+  /// <returns>The next element</returns>
+  /// <exception cref="InvalidOperationException">There are no more elements</exception>
+  /// <exception cref="ObjectDisposedException">The source has been released by a call to Dispose</exception>
   public T Peek()
     => TryPeek(out var value)
          ? value
          : throw new InvalidOperationException("There are no more elements to peek");
 
-  /// <inheritdoc cref="PeekableEnumerator{T}.Peek(int)" />
+  /// <summary>
+  ///   Get up to <paramref name="count" /> next elements without consuming them.
+  /// </summary>
+  /// <param name="count">Maximum number of elements to peek</param>
+  /// <returns>
+  ///   The next elements. If there are less than <paramref name="count" /> remaining elements, all of them are returned.
+  /// </returns>
+  /// <exception cref="ArgumentOutOfRangeException"><paramref name="count" /> is negative</exception>
+  /// <exception cref="ObjectDisposedException">The source has been released by a call to Dispose</exception>
   public T[] Peek(int count)
   {
     if (count < 0)
@@ -121,7 +134,12 @@ public sealed class Peekable<T> : IEnumerable<T>, IDisposable
                  .ToArray();
   }
 
-  /// <inheritdoc cref="PeekableEnumerator{T}.TryPeek(out T)" />
+  /// <summary>
+  ///   Try to get the next element without consuming it.
+  /// </summary>
+  /// <param name="value">The next element if there is one, <c>default</c> otherwise</param>
+  /// <returns>Whether there is a next element</returns>
+  /// <exception cref="ObjectDisposedException">The source has been released by a call to Dispose</exception>
   public bool TryPeek(out T value)
   {
     if (Fill(1) == 0)
@@ -248,33 +266,15 @@ public sealed class PeekableEnumerator<T> : IEnumerator<T>
   {
   }
 
-  /// <summary>
-  ///   Get the next element without consuming it.
-  /// </summary>
-  /// <returns>The next element</returns>
-  /// <exception cref="InvalidOperationException">There are no more elements</exception>
-  /// <exception cref="ObjectDisposedException">The source has been released by a call to Dispose</exception>
+  /// <inheritdoc cref="Peekable{T}.Peek()" />
   public T Peek()
     => peekable_.Peek();
 
-  /// <summary>
-  ///   Get up to <paramref name="count" /> next elements without consuming them.
-  /// </summary>
-  /// <param name="count">Maximum number of elements to peek</param>
-  /// <returns>
-  ///   The next elements. If there are less than <paramref name="count" /> remaining elements, all of them are returned.
-  /// </returns>
-  /// <exception cref="ArgumentOutOfRangeException"><paramref name="count" /> is negative</exception>
-  /// <exception cref="ObjectDisposedException">The source has been released by a call to Dispose</exception>
+  /// <inheritdoc cref="Peekable{T}.Peek(int)" />
   public T[] Peek(int count)
     => peekable_.Peek(count);
 
-  /// <summary>
-  ///   Try to get the next element without consuming it.
-  /// </summary>
-  /// <param name="value">The next element if there is one, <c>default</c> otherwise</param>
-  /// <returns>Whether there is a next element</returns>
-  /// <exception cref="ObjectDisposedException">The source has been released by a call to Dispose</exception>
+  /// <inheritdoc cref="Peekable{T}.TryPeek(out T)" />
   public bool TryPeek(out T value)
     => peekable_.TryPeek(out value);
 }
