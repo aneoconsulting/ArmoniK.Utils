@@ -289,46 +289,6 @@ public class PeekableTest
   }
 
   [Test]
-  public void WrapEnumerator()
-  {
-    var source = new TrackedSource(5);
-    var enumerator = source.GetEnumerator()
-                           .AsPeekable();
-
-    Assert.That(enumerator.Peek(),
-                Is.Zero);
-    Assert.That(enumerator.MoveNext(),
-                Is.True);
-    Assert.That(enumerator.Current,
-                Is.Zero);
-    Assert.That(enumerator.Peek(3),
-                Is.EqualTo(new[]
-                           {
-                             1,
-                             2,
-                             3,
-                           }));
-    Assert.That(enumerator.MoveNext(),
-                Is.True);
-    Assert.That(enumerator.Current,
-                Is.EqualTo(1));
-    Assert.That(() => enumerator.Reset(),
-                Throws.InstanceOf<NotSupportedException>());
-
-    // An enumerator created from an enumerator owns it
-    enumerator.Dispose();
-    Assert.That(source.DisposeCalls,
-                Is.EqualTo(1));
-    Assert.That(() => enumerator.MoveNext(),
-                Throws.InstanceOf<ObjectDisposedException>());
-  }
-
-  [Test]
-  public void WrapNullEnumerator()
-    => Assert.That(() => (null as IEnumerator<int>)!.AsPeekable(),
-                   Throws.InstanceOf<ArgumentNullException>());
-
-  [Test]
   [TestCase(0)]
   [TestCase(1)]
   [TestCase(2)]
@@ -662,48 +622,6 @@ public class PeekableTest
                              1,
                              2,
                            }));
-  }
-
-  [Test]
-  public async Task WrapEnumeratorAsync([Values] bool synchronous)
-  {
-    var source = new TrackedSource(5)
-                 {
-                   Synchronous = synchronous,
-                 };
-    var enumerator = source.GetAsyncEnumerator()
-                           .AsPeekableAsync();
-
-    Assert.That(await enumerator.PeekAsync()
-                                .ConfigureAwait(false),
-                Is.Zero);
-    Assert.That(await enumerator.MoveNextAsync()
-                                .ConfigureAwait(false),
-                Is.True);
-    Assert.That(enumerator.Current,
-                Is.Zero);
-    Assert.That(await enumerator.PeekAsync(3)
-                                .ConfigureAwait(false),
-                Is.EqualTo(new[]
-                           {
-                             1,
-                             2,
-                             3,
-                           }));
-    Assert.That(await enumerator.MoveNextAsync()
-                                .ConfigureAwait(false),
-                Is.True);
-    Assert.That(enumerator.Current,
-                Is.EqualTo(1));
-
-    // An enumerator created from an enumerator owns it
-    await enumerator.DisposeAsync()
-                    .ConfigureAwait(false);
-    Assert.That(source.DisposeCalls,
-                Is.EqualTo(1));
-    Assert.That(async () => await enumerator.MoveNextAsync()
-                                            .ConfigureAwait(false),
-                Throws.InstanceOf<ObjectDisposedException>());
   }
 
   [Test]

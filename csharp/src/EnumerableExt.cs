@@ -304,16 +304,6 @@ public static class EnumerableExt
     => new(source);
 
   /// <summary>
-  ///   Wrap an enumerator so that upcoming elements can be peeked at without being consumed.
-  /// </summary>
-  /// <param name="enumerator">Enumerator to wrap, it will be disposed when the result is disposed</param>
-  /// <typeparam name="T">Type of the elements</typeparam>
-  /// <returns>A <see cref="PeekableEnumerator{T}" /> that must be disposed</returns>
-  [PublicAPI]
-  public static PeekableEnumerator<T> AsPeekable<T>(this IEnumerator<T> enumerator)
-    => new(enumerator);
-
-  /// <summary>
   ///   Wrap an async enumerable so that upcoming elements can be peeked at without being consumed.
   /// </summary>
   /// <remarks>
@@ -330,14 +320,4 @@ public static class EnumerableExt
                                                     CancellationToken         cancellationToken = default)
     => new(source,
            cancellationToken);
-
-  /// <summary>
-  ///   Wrap an async enumerator so that upcoming elements can be peeked at without being consumed.
-  /// </summary>
-  /// <param name="enumerator">Enumerator to wrap, it will be disposed when the result is disposed</param>
-  /// <typeparam name="T">Type of the elements</typeparam>
-  /// <returns>An <see cref="AsyncPeekableEnumerator{T}" /> that must be disposed</returns>
-  [PublicAPI]
-  public static AsyncPeekableEnumerator<T> AsPeekableAsync<T>(this IAsyncEnumerator<T> enumerator)
-    => new(enumerator);
 }
