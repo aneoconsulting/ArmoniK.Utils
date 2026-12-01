@@ -78,9 +78,9 @@ public class PeekableTest
     var       source   = new TrackedSource(5);
     using var peekable = source.AsPeekable();
 
-    Assert.That(source.GetEnumeratorCalls,
+    Assert.That(source.MoveNextCalls,
                 Is.Zero,
-                "The source should be enumerated lazily");
+                "Elements should be read on demand");
 
     Assert.That(peekable.Peek(),
                 Is.Zero);
@@ -381,9 +381,9 @@ public class PeekableTest
                  };
     await using var peekable = source.AsPeekableAsync();
 
-    Assert.That(source.GetEnumeratorCalls,
+    Assert.That(source.MoveNextCalls,
                 Is.Zero,
-                "The source should be enumerated lazily");
+                "Elements should be read on demand");
 
     Assert.That(await peekable.PeekAsync()
                               .ConfigureAwait(false),

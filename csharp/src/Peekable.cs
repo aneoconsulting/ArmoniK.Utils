@@ -28,7 +28,8 @@ namespace ArmoniK.Utils;
 /// </summary>
 /// <remarks>
 ///   <para>
-///     The source is enumerated at most once, lazily, on the first peek or enumeration.
+///     The source is enumerated once: its enumerator is obtained at construction, and elements are read on demand,
+///     by peeks and enumerations.
 ///     Peeked elements are buffered until they are consumed.
 ///   </para>
 ///   <para>
@@ -50,20 +51,15 @@ namespace ArmoniK.Utils;
 public sealed class Peekable<T> : IEnumerable<T>, IDisposable
 {
   private readonly Queue<T>        buffer_ = new();
-  private          bool            completed_;
   private          bool            disposed_;
-  private          IEnumerator<T>? enumerator_;
-  private          IEnumerable<T>? source_;
+  private          IEnumerator<T>? enumerator_; // null once the source is exhausted or released
 
   /// <summary>
   ///   Create a peekable over <paramref name="source" />.
   /// </summary>
   /// <param name="source">Elements to enumerate, <c>null</c> is treated as empty</param>
   public Peekable(IEnumerable<T>? source)
-  {
-    source_    = source;
-    completed_ = source is null;
-  }
+    => enumerator_ = source?.GetEnumerator();
 
   /// <summary>
   ///   Release the source and the buffered elements.
@@ -75,9 +71,7 @@ public sealed class Peekable<T> : IEnumerable<T>, IDisposable
       return;
     }
 
-    disposed_  = true;
-    completed_ = true;
-    source_    = null;
+    disposed_ = true;
     buffer_.Clear();
 
     var enumerator = enumerator_;
@@ -169,16 +163,10 @@ public sealed class Peekable<T> : IEnumerable<T>, IDisposable
 
   private bool TryMoveNext(out T value)
   {
-    if (completed_)
+    if (enumerator_ is null)
     {
       value = default!;
       return false;
-    }
-
-    if (enumerator_ is null)
-    {
-      enumerator_ = source_!.GetEnumerator();
-      source_     = null;
     }
 
     if (enumerator_.MoveNext())
@@ -188,7 +176,6 @@ public sealed class Peekable<T> : IEnumerable<T>, IDisposable
     }
 
     // Release the source as soon as it is exhausted
-    completed_ = true;
     var enumerator = enumerator_;
     enumerator_ = null;
     enumerator.Dispose();
