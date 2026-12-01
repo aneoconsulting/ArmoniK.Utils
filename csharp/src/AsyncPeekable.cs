@@ -91,9 +91,13 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
     {
       return enumerator?.DisposeAsync() ?? new ValueTask();
     }
+    catch (OperationCanceledException ex)
+    {
+      return ValueTaskExt.FromCanceled(ex);
+    }
     catch (Exception ex)
     {
-      return new ValueTask(FailedTask<object?>(ex));
+      return ValueTaskExt.FromException(ex);
     }
   }
 
@@ -127,9 +131,13 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
                ? new ValueTask<T>(PeekFirst(n))
                : Core(fill);
     }
+    catch (OperationCanceledException ex)
+    {
+      return ValueTaskExt.FromCanceled<T>(ex);
+    }
     catch (Exception ex)
     {
-      return new ValueTask<T>(FailedTask<T>(ex));
+      return ValueTaskExt.FromException<T>(ex);
     }
 
     async ValueTask<T> Core(ValueTask<int> pending)
@@ -153,9 +161,13 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
                ? new ValueTask<T[]>(PeekMany(n))
                : Core(fill);
     }
+    catch (OperationCanceledException ex)
+    {
+      return ValueTaskExt.FromCanceled<T[]>(ex);
+    }
     catch (Exception ex)
     {
-      return new ValueTask<T[]>(FailedTask<T[]>(ex));
+      return ValueTaskExt.FromException<T[]>(ex);
     }
 
     async ValueTask<T[]> Core(ValueTask<int> pending)
@@ -172,9 +184,13 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
                ? new ValueTask<(bool Success, T Value)>(TryPeekFirst(n))
                : Core(fill);
     }
+    catch (OperationCanceledException ex)
+    {
+      return ValueTaskExt.FromCanceled<(bool Success, T Value)>(ex);
+    }
     catch (Exception ex)
     {
-      return new ValueTask<(bool Success, T Value)>(FailedTask<(bool Success, T Value)>(ex));
+      return ValueTaskExt.FromException<(bool Success, T Value)>(ex);
     }
 
     async ValueTask<(bool Success, T Value)> Core(ValueTask<int> pending)
@@ -198,9 +214,13 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
                ? new ValueTask<(bool Success, T Value)>(Taken(hasNext))
                : Core(moveNext);
     }
+    catch (OperationCanceledException ex)
+    {
+      return ValueTaskExt.FromCanceled<(bool Success, T Value)>(ex);
+    }
     catch (Exception ex)
     {
-      return new ValueTask<(bool Success, T Value)>(FailedTask<(bool Success, T Value)>(ex));
+      return ValueTaskExt.FromException<(bool Success, T Value)>(ex);
     }
 
     async ValueTask<(bool Success, T Value)> Core(ValueTask<bool> pending)
@@ -210,17 +230,6 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
   // Wrap an exception thrown synchronously into a failed task, as an async method would do:
   // an OperationCanceledException gives a cancelled task, any other exception a faulted one.
   // Unlike Task.FromCanceled, TrySetCanceled does not require the token to be cancelled.
-  private static Task<TResult> FailedTask<TResult>(Exception exception)
-  {
-    if (exception is OperationCanceledException canceled)
-    {
-      var tcs = new TaskCompletionSource<TResult>();
-      tcs.TrySetCanceled(canceled.CancellationToken);
-      return tcs.Task;
-    }
-
-    return Task.FromException<TResult>(exception);
-  }
 
   private (bool Success, T Value) Taken(bool hasNext)
     => hasNext
