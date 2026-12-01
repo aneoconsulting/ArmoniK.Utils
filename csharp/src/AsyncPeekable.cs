@@ -55,7 +55,12 @@ namespace ArmoniK.Utils;
 [PublicAPI]
 public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
 {
-  private readonly AsyncPeekBuffer<T> buffer_;
+  private readonly Queue<T>             buffer_ = new();
+  private readonly CancellationToken    cancellationToken_;
+  private          bool                 completed_;
+  private          bool                 disposed_;
+  private          IAsyncEnumerator<T>? enumerator_;
+  private          IAsyncEnumerable<T>? source_;
 
   /// <summary>
   ///   Create a peekable over <paramref name="source" />.
@@ -64,194 +69,15 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
   /// <param name="cancellationToken">Token given to the enumerator of <paramref name="source" /></param>
   public AsyncPeekable(IAsyncEnumerable<T>? source,
                        CancellationToken    cancellationToken = default)
-    => buffer_ = new AsyncPeekBuffer<T>(source,
-                                        null,
-                                        cancellationToken);
+  {
+    source_            = source;
+    cancellationToken_ = cancellationToken;
+    completed_         = source is null;
+  }
 
   /// <summary>
   ///   Release the source and the buffered elements.
   /// </summary>
-  public ValueTask DisposeAsync()
-    => buffer_.DisposeAsync();
-
-  /// <inheritdoc cref="GetAsyncEnumerator" />
-  IAsyncEnumerator<T> IAsyncEnumerable<T>.GetAsyncEnumerator(CancellationToken cancellationToken)
-    => GetAsyncEnumerator(cancellationToken);
-
-  /// <summary>
-  ///   Get an enumerator that consumes the remaining elements.
-  /// </summary>
-  /// <remarks>
-  ///   The enumerator shares its position with this <see cref="AsyncPeekable{T}" /> and all its other enumerators.
-  ///   Disposing it does not release the source.
-  /// </remarks>
-  /// <param name="cancellationToken">
-  ///   Token checked before each step of this enumeration. Its cancellation stops this enumeration only: it is not
-  ///   given to the source, which only observes the token given at construction.
-  /// </param>
-  /// <returns>A peekable enumerator over the remaining elements</returns>
-  public AsyncPeekableEnumerator<T> GetAsyncEnumerator(CancellationToken cancellationToken = default)
-    => new(buffer_,
-           false,
-           cancellationToken);
-
-  /// <inheritdoc cref="AsyncPeekableEnumerator{T}.PeekAsync()" />
-  public ValueTask<T> PeekAsync()
-    => buffer_.PeekAsync();
-
-  /// <inheritdoc cref="AsyncPeekableEnumerator{T}.PeekAsync(int)" />
-  public ValueTask<T[]> PeekAsync(int count)
-    => buffer_.PeekAsync(count);
-
-  /// <inheritdoc cref="AsyncPeekableEnumerator{T}.TryPeekAsync()" />
-  public ValueTask<(bool Success, T Value)> TryPeekAsync()
-    => buffer_.TryPeekAsync();
-}
-
-/// <summary>
-///   Async enumerator that can peek at upcoming elements without consuming them.
-/// </summary>
-/// <remarks>
-///   <para>
-///     Peeked elements are buffered and returned by subsequent calls to <see cref="MoveNextAsync" />.
-///     Peeking is relative to the current position: before the first <see cref="MoveNextAsync" />,
-///     <see cref="PeekAsync()" /> returns the first element.
-///   </para>
-///   <para>
-///     An enumerator obtained from <see cref="AsyncPeekable{T}.GetAsyncEnumerator" /> shares its position with the
-///     <see cref="AsyncPeekable{T}" />, and disposing it does not release the source.
-///     An enumerator created from an <see cref="IAsyncEnumerator{T}" /> owns it, and disposing it releases it.
-///   </para>
-///   <para>
-///     Errors are always reported through the returned tasks, never thrown by the calls themselves.
-///     Operations complete synchronously when the source does.
-///   </para>
-///   <para>
-///     This class is not thread-safe: there must be at most one pending operation at a time.
-///   </para>
-/// </remarks>
-/// <typeparam name="T">Type of the elements</typeparam>
-[PublicAPI]
-public sealed class AsyncPeekableEnumerator<T> : IAsyncEnumerator<T>
-{
-  private readonly AsyncPeekBuffer<T> buffer_;
-  private readonly CancellationToken  cancellationToken_;
-  private readonly bool               ownsBuffer_;
-
-  /// <summary>
-  ///   Create a peekable enumerator over the remaining elements of <paramref name="enumerator" />.
-  /// </summary>
-  /// <param name="enumerator">Enumerator to wrap, it is disposed when this enumerator is disposed</param>
-  public AsyncPeekableEnumerator(IAsyncEnumerator<T> enumerator)
-    : this(new AsyncPeekBuffer<T>(null,
-                                  enumerator ?? throw new ArgumentNullException(nameof(enumerator)),
-                                  CancellationToken.None),
-           true,
-           CancellationToken.None)
-  {
-  }
-
-  internal AsyncPeekableEnumerator(AsyncPeekBuffer<T> buffer,
-                                   bool               ownsBuffer,
-                                   CancellationToken  cancellationToken)
-  {
-    buffer_            = buffer;
-    ownsBuffer_        = ownsBuffer;
-    cancellationToken_ = cancellationToken;
-  }
-
-  /// <inheritdoc />
-  public T Current { get; private set; } = default!;
-
-  /// <inheritdoc />
-  public ValueTask<bool> MoveNextAsync()
-  {
-    if (cancellationToken_.IsCancellationRequested)
-    {
-      return ValueTaskExt.FromCanceled<bool>(cancellationToken_);
-    }
-
-    // TryTakeAsync never throws: errors are in the returned task, and are propagated by Core
-    var take = buffer_.TryTakeAsync();
-    return take.IsCompletedSuccessfully
-             ? new ValueTask<bool>(SetCurrent(take.Result))
-             : Core(take);
-
-    async ValueTask<bool> Core(ValueTask<(bool Success, T Value)> pending)
-      => SetCurrent(await pending.ConfigureAwait(false));
-  }
-
-  /// <summary>
-  ///   Release the source, if this enumerator owns it.
-  /// </summary>
-  public ValueTask DisposeAsync()
-    => ownsBuffer_
-         ? buffer_.DisposeAsync()
-         : new ValueTask();
-
-  /// <summary>
-  ///   Get the next element without consuming it.
-  /// </summary>
-  /// <returns>The next element</returns>
-  /// <exception cref="InvalidOperationException">There are no more elements</exception>
-  /// <exception cref="ObjectDisposedException">The source has been released by a call to DisposeAsync</exception>
-  public ValueTask<T> PeekAsync()
-    => buffer_.PeekAsync();
-
-  /// <summary>
-  ///   Get up to <paramref name="count" /> next elements without consuming them.
-  /// </summary>
-  /// <param name="count">Maximum number of elements to peek</param>
-  /// <returns>
-  ///   The next elements. If there are less than <paramref name="count" /> remaining elements, all of them are returned.
-  /// </returns>
-  /// <exception cref="ArgumentOutOfRangeException"><paramref name="count" /> is negative</exception>
-  /// <exception cref="ObjectDisposedException">The source has been released by a call to DisposeAsync</exception>
-  public ValueTask<T[]> PeekAsync(int count)
-    => buffer_.PeekAsync(count);
-
-  /// <summary>
-  ///   Try to get the next element without consuming it.
-  /// </summary>
-  /// <returns>
-  ///   Whether there is a next element, and the next element if there is one (<c>default</c> otherwise)
-  /// </returns>
-  /// <exception cref="ObjectDisposedException">The source has been released by a call to DisposeAsync</exception>
-  public ValueTask<(bool Success, T Value)> TryPeekAsync()
-    => buffer_.TryPeekAsync();
-
-  private bool SetCurrent((bool Success, T Value) taken)
-  {
-    Current = taken.Value;
-    return taken.Success;
-  }
-}
-
-/// <summary>
-///   Lookahead buffer over a single async enumeration, shared by an <see cref="AsyncPeekable{T}" /> and its enumerators.
-/// </summary>
-/// <remarks>
-///   The non-private methods never throw: errors are reported through the returned tasks.
-/// </remarks>
-internal sealed class AsyncPeekBuffer<T> : IAsyncDisposable
-{
-  private readonly Queue<T>             buffer_ = new();
-  private readonly CancellationToken    cancellationToken_;
-  private          bool                 completed_;
-  private          bool                 disposed_;
-  private          IAsyncEnumerator<T>? enumerator_;
-  private          IAsyncEnumerable<T>? source_;
-
-  public AsyncPeekBuffer(IAsyncEnumerable<T>? source,
-                         IAsyncEnumerator<T>? enumerator,
-                         CancellationToken    cancellationToken)
-  {
-    source_            = source;
-    enumerator_        = enumerator;
-    cancellationToken_ = cancellationToken;
-    completed_         = source is null && enumerator is null;
-  }
-
   public ValueTask DisposeAsync()
   {
     if (disposed_)
@@ -277,6 +103,27 @@ internal sealed class AsyncPeekBuffer<T> : IAsyncDisposable
     }
   }
 
+  /// <inheritdoc cref="GetAsyncEnumerator" />
+  IAsyncEnumerator<T> IAsyncEnumerable<T>.GetAsyncEnumerator(CancellationToken cancellationToken)
+    => GetAsyncEnumerator(cancellationToken);
+
+  /// <summary>
+  ///   Get an enumerator that consumes the remaining elements.
+  /// </summary>
+  /// <remarks>
+  ///   The enumerator shares its position with this <see cref="AsyncPeekable{T}" /> and all its other enumerators.
+  ///   Disposing it does not release the source.
+  /// </remarks>
+  /// <param name="cancellationToken">
+  ///   Token checked before each step of this enumeration. Its cancellation stops this enumeration only: it is not
+  ///   given to the source, which only observes the token given at construction.
+  /// </param>
+  /// <returns>A peekable enumerator over the remaining elements</returns>
+  public AsyncPeekableEnumerator<T> GetAsyncEnumerator(CancellationToken cancellationToken = default)
+    => new(this,
+           cancellationToken);
+
+  /// <inheritdoc cref="AsyncPeekableEnumerator{T}.PeekAsync()" />
   public ValueTask<T> PeekAsync()
   {
     try
@@ -295,6 +142,7 @@ internal sealed class AsyncPeekBuffer<T> : IAsyncDisposable
       => PeekFirst(await pending.ConfigureAwait(false));
   }
 
+  /// <inheritdoc cref="AsyncPeekableEnumerator{T}.PeekAsync(int)" />
   public ValueTask<T[]> PeekAsync(int count)
   {
     try
@@ -320,6 +168,7 @@ internal sealed class AsyncPeekBuffer<T> : IAsyncDisposable
       => PeekMany(await pending.ConfigureAwait(false));
   }
 
+  /// <inheritdoc cref="AsyncPeekableEnumerator{T}.TryPeekAsync()" />
   public ValueTask<(bool Success, T Value)> TryPeekAsync()
   {
     try
@@ -338,8 +187,8 @@ internal sealed class AsyncPeekBuffer<T> : IAsyncDisposable
       => TryPeekFirst(await pending.ConfigureAwait(false));
   }
 
-  // Consume the next element
-  public ValueTask<(bool Success, T Value)> TryTakeAsync()
+  // Consume the next element, used by the enumerators. Never throws: errors are reported through the returned task.
+  internal ValueTask<(bool Success, T Value)> TryTakeAsync()
   {
     try
     {
@@ -503,5 +352,105 @@ internal sealed class AsyncPeekBuffer<T> : IAsyncDisposable
     {
       throw new ObjectDisposedException(nameof(AsyncPeekable<>));
     }
+  }
+}
+
+/// <summary>
+///   Async enumerator that can peek at upcoming elements without consuming them.
+/// </summary>
+/// <remarks>
+///   <para>
+///     Peeked elements are buffered and returned by subsequent calls to <see cref="MoveNextAsync" />.
+///     Peeking is relative to the current position: before the first <see cref="MoveNextAsync" />,
+///     <see cref="PeekAsync()" /> returns the first element.
+///   </para>
+///   <para>
+///     It is obtained from <see cref="AsyncPeekable{T}.GetAsyncEnumerator" />, and shares its position with the
+///     <see cref="AsyncPeekable{T}" /> and all its other enumerators. Disposing it does not release the source.
+///   </para>
+///   <para>
+///     Errors are always reported through the returned tasks, never thrown by the calls themselves.
+///     Operations complete synchronously when the source does.
+///   </para>
+///   <para>
+///     This class is not thread-safe: there must be at most one pending operation at a time.
+///   </para>
+/// </remarks>
+/// <typeparam name="T">Type of the elements</typeparam>
+[PublicAPI]
+public sealed class AsyncPeekableEnumerator<T> : IAsyncEnumerator<T>
+{
+  private readonly CancellationToken cancellationToken_;
+  private readonly AsyncPeekable<T>  peekable_;
+
+  internal AsyncPeekableEnumerator(AsyncPeekable<T>  peekable,
+                                   CancellationToken cancellationToken)
+  {
+    peekable_          = peekable;
+    cancellationToken_ = cancellationToken;
+  }
+
+  /// <inheritdoc />
+  public T Current { get; private set; } = default!;
+
+  /// <inheritdoc />
+  public ValueTask<bool> MoveNextAsync()
+  {
+    if (cancellationToken_.IsCancellationRequested)
+    {
+      return ValueTaskExt.FromCanceled<bool>(cancellationToken_);
+    }
+
+    // TryTakeAsync never throws: errors are in the returned task, and are propagated by Core
+    var take = peekable_.TryTakeAsync();
+    return take.IsCompletedSuccessfully
+             ? new ValueTask<bool>(SetCurrent(take.Result))
+             : Core(take);
+
+    async ValueTask<bool> Core(ValueTask<(bool Success, T Value)> pending)
+      => SetCurrent(await pending.ConfigureAwait(false));
+  }
+
+  /// <summary>
+  ///   Does nothing: the source is owned by the <see cref="AsyncPeekable{T}" />.
+  /// </summary>
+  public ValueTask DisposeAsync()
+    => new();
+
+  /// <summary>
+  ///   Get the next element without consuming it.
+  /// </summary>
+  /// <returns>The next element</returns>
+  /// <exception cref="InvalidOperationException">There are no more elements</exception>
+  /// <exception cref="ObjectDisposedException">The source has been released by a call to DisposeAsync</exception>
+  public ValueTask<T> PeekAsync()
+    => peekable_.PeekAsync();
+
+  /// <summary>
+  ///   Get up to <paramref name="count" /> next elements without consuming them.
+  /// </summary>
+  /// <param name="count">Maximum number of elements to peek</param>
+  /// <returns>
+  ///   The next elements. If there are less than <paramref name="count" /> remaining elements, all of them are returned.
+  /// </returns>
+  /// <exception cref="ArgumentOutOfRangeException"><paramref name="count" /> is negative</exception>
+  /// <exception cref="ObjectDisposedException">The source has been released by a call to DisposeAsync</exception>
+  public ValueTask<T[]> PeekAsync(int count)
+    => peekable_.PeekAsync(count);
+
+  /// <summary>
+  ///   Try to get the next element without consuming it.
+  /// </summary>
+  /// <returns>
+  ///   Whether there is a next element, and the next element if there is one (<c>default</c> otherwise)
+  /// </returns>
+  /// <exception cref="ObjectDisposedException">The source has been released by a call to DisposeAsync</exception>
+  public ValueTask<(bool Success, T Value)> TryPeekAsync()
+    => peekable_.TryPeekAsync();
+
+  private bool SetCurrent((bool Success, T Value) taken)
+  {
+    Current = taken.Value;
+    return taken.Success;
   }
 }
