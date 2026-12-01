@@ -56,9 +56,8 @@ namespace ArmoniK.Utils;
 [PublicAPI]
 public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
 {
-  private readonly Queue<T>             buffer_ = new();
-  private          bool                 disposed_;
-  private          IAsyncEnumerator<T>? enumerator_; // null once the source is exhausted or released
+  private Queue<T>?            buffer_ = new(); // null once disposed
+  private IAsyncEnumerator<T>? enumerator_;     // null once the source is exhausted or released
 
   /// <summary>
   ///   Create a peekable over <paramref name="source" />.
@@ -69,18 +68,21 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
                        CancellationToken    cancellationToken = default)
     => enumerator_ = source?.GetAsyncEnumerator(cancellationToken);
 
+  // Peeked elements, null once disposed
+  private Queue<T> Buffer
+    => buffer_ ?? throw new ObjectDisposedException(nameof(AsyncPeekable<>));
+
   /// <summary>
   ///   Release the source and the buffered elements.
   /// </summary>
   public ValueTask DisposeAsync()
   {
-    if (disposed_)
+    if (buffer_ is null)
     {
       return new ValueTask();
     }
 
-    disposed_ = true;
-    buffer_.Clear();
+    buffer_ = null;
 
     var enumerator = enumerator_;
     enumerator_ = null;
@@ -184,11 +186,10 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
   {
     try
     {
-      ThrowIfDisposed();
-
-      if (buffer_.Count > 0)
+      var buffer = Buffer;
+      if (buffer.Count > 0)
       {
-        return new ValueTask<(bool Success, T Value)>((true, buffer_.Dequeue()));
+        return new ValueTask<(bool Success, T Value)>((true, buffer.Dequeue()));
       }
 
       // Nothing has been peeked, read directly from the source without buffering
@@ -228,25 +229,24 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
 
   private T PeekFirst(int buffered)
     => buffered > 0
-         ? buffer_.Peek()
+         ? Buffer.Peek()
          : throw new InvalidOperationException("There are no more elements to peek");
 
   private T[] PeekMany(int buffered)
-    => buffer_.Take(buffered)
-              .ToArray();
+    => Buffer.Take(buffered)
+             .ToArray();
 
   private (bool Success, T Value) TryPeekFirst(int buffered)
     => buffered > 0
-         ? (true, buffer_.Peek())
+         ? (true, Buffer.Peek())
          : (false, default!);
 
   // Buffer elements until there are at least count of them or the source is exhausted.
   // Returns the number of buffered elements, capped to count.
   private ValueTask<int> FillAsync(int count)
   {
-    ThrowIfDisposed();
-
-    while (buffer_.Count < count)
+    var buffer = Buffer;
+    while (buffer.Count < count)
     {
       var moveNext = MoveSourceAsync();
       if (!moveNext.TryGetSync(out var hasNext))
@@ -259,18 +259,18 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
         break;
       }
 
-      buffer_.Enqueue(enumerator_!.Current);
+      buffer.Enqueue(enumerator_!.Current);
     }
 
-    return new ValueTask<int>(Math.Min(buffer_.Count,
+    return new ValueTask<int>(Math.Min(buffer.Count,
                                        count));
 
     async ValueTask<int> Core(ValueTask<bool> pending)
     {
       while (await pending.ConfigureAwait(false))
       {
-        buffer_.Enqueue(enumerator_!.Current);
-        if (buffer_.Count >= count)
+        buffer.Enqueue(enumerator_!.Current);
+        if (buffer.Count >= count)
         {
           break;
         }
@@ -278,7 +278,7 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
         pending = MoveSourceAsync();
       }
 
-      return Math.Min(buffer_.Count,
+      return Math.Min(buffer.Count,
                       count);
     }
   }
@@ -328,14 +328,6 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
     {
       await pending.ConfigureAwait(false);
       return false;
-    }
-  }
-
-  private void ThrowIfDisposed()
-  {
-    if (disposed_)
-    {
-      throw new ObjectDisposedException(nameof(AsyncPeekable<>));
     }
   }
 }
