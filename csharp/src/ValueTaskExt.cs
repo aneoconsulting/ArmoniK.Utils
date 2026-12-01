@@ -124,6 +124,7 @@ public static class ValueTaskExt
     static async ValueTask<TResult> Core(OperationCanceledException exception)
     {
       exception.RethrowWithStacktrace();
+      // Unreachable: RethrowWithStacktrace always throws, but the compiler cannot know it
       return default!;
     }
 #pragma warning restore CS1998
