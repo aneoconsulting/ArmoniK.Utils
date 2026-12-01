@@ -293,8 +293,8 @@ public static class EnumerableExt
   ///   Wrap an enumerable so that upcoming elements can be peeked at without being consumed.
   /// </summary>
   /// <remarks>
-  ///   The source is enumerated at most once. The result is its own enumerator: enumerating it consumes the elements,
-  ///   and disposing it (as <c>foreach</c> does) releases the source. See <see cref="Peekable{T}" /> for details.
+  ///   The source is enumerated at most once. Enumerating the result consumes the elements, and a partial enumeration
+  ///   is resumed by the next one. Disposing the result releases the source. See <see cref="Peekable{T}" /> for details.
   /// </remarks>
   /// <param name="source">Elements to enumerate, <c>null</c> is treated as empty</param>
   /// <typeparam name="T">Type of the elements</typeparam>
@@ -308,17 +308,17 @@ public static class EnumerableExt
   /// </summary>
   /// <param name="enumerator">Enumerator to wrap, it will be disposed when the result is disposed</param>
   /// <typeparam name="T">Type of the elements</typeparam>
-  /// <returns>A <see cref="Peekable{T}" /> that must be disposed</returns>
+  /// <returns>A <see cref="PeekableEnumerator{T}" /> that must be disposed</returns>
   [PublicAPI]
-  public static Peekable<T> AsPeekable<T>(this IEnumerator<T> enumerator)
+  public static PeekableEnumerator<T> AsPeekable<T>(this IEnumerator<T> enumerator)
     => new(enumerator);
 
   /// <summary>
   ///   Wrap an async enumerable so that upcoming elements can be peeked at without being consumed.
   /// </summary>
   /// <remarks>
-  ///   The source is enumerated at most once. The result is its own enumerator: enumerating it consumes the elements,
-  ///   and disposing it (as <c>await foreach</c> does) releases the source. See <see cref="AsyncPeekable{T}" /> for
+  ///   The source is enumerated at most once. Enumerating the result consumes the elements, and a partial enumeration
+  ///   is resumed by the next one. Disposing the result releases the source. See <see cref="AsyncPeekable{T}" /> for
   ///   details.
   /// </remarks>
   /// <param name="source">Elements to enumerate, <c>null</c> is treated as empty</param>
@@ -336,8 +336,8 @@ public static class EnumerableExt
   /// </summary>
   /// <param name="enumerator">Enumerator to wrap, it will be disposed when the result is disposed</param>
   /// <typeparam name="T">Type of the elements</typeparam>
-  /// <returns>An <see cref="AsyncPeekable{T}" /> that must be disposed</returns>
+  /// <returns>An <see cref="AsyncPeekableEnumerator{T}" /> that must be disposed</returns>
   [PublicAPI]
-  public static AsyncPeekable<T> AsPeekableAsync<T>(this IAsyncEnumerator<T> enumerator)
+  public static AsyncPeekableEnumerator<T> AsPeekableAsync<T>(this IAsyncEnumerator<T> enumerator)
     => new(enumerator);
 }
