@@ -114,6 +114,36 @@ public class ValueTaskExtTest
   }
 
   [Test]
+  public void FromCanceledExceptionV([Values] bool tokenCanceled)
+  {
+    var exception = new OperationCanceledException(tokenCanceled
+                                                     ? canceled_
+                                                     : CancellationToken.None);
+    // ReSharper disable once SuggestVarOrType_SimpleTypes
+    ValueTask task = ValueTaskExt.FromCanceled(exception);
+    Assert.That(task.IsCanceled,
+                Is.True);
+    Assert.That(() => task.GetAwaiter()
+                          .GetResult(),
+                Throws.Exception.SameAs(exception));
+  }
+
+  [Test]
+  public void FromCanceledExceptionT([Values] bool tokenCanceled)
+  {
+    var exception = new OperationCanceledException(tokenCanceled
+                                                     ? canceled_
+                                                     : CancellationToken.None);
+    // ReSharper disable once SuggestVarOrType_Elsewhere
+    ValueTask<int> task = ValueTaskExt.FromCanceled<int>(exception);
+    Assert.That(task.IsCanceled,
+                Is.True);
+    Assert.That(() => task.GetAwaiter()
+                          .GetResult(),
+                Throws.Exception.SameAs(exception));
+  }
+
+  [Test]
   [AbortAfter(1000)]
   [Repeat(10)]
   [SuppressMessage("ReSharper",

@@ -93,7 +93,8 @@ public static class ValueTaskExt
   /// </remarks>
   /// <param name="exception">The exception with which to complete the task.</param>
   /// <returns>The canceled task.</returns>
-  internal static ValueTask FromCanceled(OperationCanceledException exception)
+  [PublicAPI]
+  public static ValueTask FromCanceled(OperationCanceledException exception)
   {
     return Core(exception);
 
@@ -114,7 +115,8 @@ public static class ValueTaskExt
   /// <param name="exception">The exception with which to complete the task.</param>
   /// <typeparam name="TResult">The type of the result returned by the task.</typeparam>
   /// <returns>The canceled task.</returns>
-  internal static ValueTask<TResult> FromCanceled<TResult>(OperationCanceledException exception)
+  [PublicAPI]
+  public static ValueTask<TResult> FromCanceled<TResult>(OperationCanceledException exception)
   {
     return Core(exception);
 
