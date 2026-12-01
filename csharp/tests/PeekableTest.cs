@@ -289,6 +289,34 @@ public class PeekableTest
   }
 
   [Test]
+  public void SourceIsNotEnumeratedPastError()
+  {
+    using var peekable = Failing()
+      .AsPeekable();
+
+    Assert.That(() => peekable.Peek(5),
+                Throws.InstanceOf<ApplicationException>());
+
+    // Elements buffered before the error are still available, but the failed iterator reports the end of the sequence
+    Assert.That(peekable.ToList(),
+                Is.EqualTo(new[]
+                           {
+                             0,
+                             1,
+                           }));
+    Assert.That(peekable,
+                Is.Empty);
+
+    static IEnumerable<int> Failing()
+    {
+      yield return 0;
+      yield return 1;
+
+      throw new ApplicationException("Source error");
+    }
+  }
+
+  [Test]
   [TestCase(0)]
   [TestCase(1)]
   [TestCase(2)]
@@ -625,6 +653,42 @@ public class PeekableTest
   }
 
   [Test]
+  public async Task SourceIsNotEnumeratedPastErrorAsync([Values] bool synchronous)
+  {
+    await using var peekable = Failing()
+      .AsPeekableAsync();
+
+    Assert.That(async () => await peekable.PeekAsync(5)
+                                          .ConfigureAwait(false),
+                Throws.InstanceOf<ApplicationException>());
+
+    // Elements buffered before the error are still available, but the failed iterator reports the end of the sequence
+    Assert.That(await peekable.ToListAsync()
+                              .ConfigureAwait(false),
+                Is.EqualTo(new[]
+                           {
+                             0,
+                             1,
+                           }));
+    Assert.That(await peekable.ToListAsync()
+                              .ConfigureAwait(false),
+                Is.Empty);
+
+    async IAsyncEnumerable<int> Failing()
+    {
+      if (!synchronous)
+      {
+        await Task.Yield();
+      }
+
+      yield return 0;
+      yield return 1;
+
+      throw new ApplicationException("Source error");
+    }
+  }
+
+  [Test]
   public async Task SourceCancellationTokenAsync([Values] bool synchronous)
   {
     using var cts   = new CancellationTokenSource();
@@ -724,7 +788,7 @@ public class PeekableTest
   }
 
   [Test]
-  public void SynchronousErrorsAreReturnedAsFailedTasks()
+  public void SynchronousErrorsAreReturnedAsFailedTasks([Values] bool faultedTasks)
   {
     // Source failing synchronously on its first element
     foreach (var operation in new Func<AsyncPeekable<int>, Task>[]
@@ -743,7 +807,8 @@ public class PeekableTest
       var peekable = new TrackedSource(5,
                                        0)
                      {
-                       Synchronous = true,
+                       Synchronous  = true,
+                       FaultedTasks = faultedTasks,
                      }.AsPeekableAsync();
       var task = CallWithoutThrowing(() => operation(peekable));
       Assert.That(task.IsFaulted,
@@ -770,6 +835,7 @@ public class PeekableTest
     var disposable = new TrackedSource(5)
                      {
                        Synchronous  = true,
+                       FaultedTasks = faultedTasks,
                        DisposeError = new ApplicationException("Dispose error"),
                      }.AsPeekableAsync();
     Assert.That(disposable.TryPeekAsync()
@@ -778,6 +844,18 @@ public class PeekableTest
     var dispose = CallWithoutThrowing(() => disposable.DisposeAsync()
                                                       .AsTask());
     Assert.That(dispose.Exception!.InnerException,
+                Is.InstanceOf<ApplicationException>());
+
+    // Failing disposal of the exhausted source
+    var exhausted = CallWithoutThrowing(() => new TrackedSource(0)
+                                          {
+                                            Synchronous  = true,
+                                            FaultedTasks = faultedTasks,
+                                            DisposeError = new ApplicationException("Dispose error"),
+                                          }.AsPeekableAsync()
+                                           .TryPeekAsync()
+                                           .AsTask());
+    Assert.That(exhausted.Exception!.InnerException,
                 Is.InstanceOf<ApplicationException>());
 
     // Disposed
@@ -789,14 +867,15 @@ public class PeekableTest
   }
 
   [Test]
-  public void SynchronousCancellationIsReturnedAsCancelledTask()
+  public void SynchronousCancellationIsReturnedAsCancelledTask([Values] bool faultedTasks)
   {
     // The exception token is not cancelled, which Task.FromCanceled would reject
     var peekable = new TrackedSource(5,
                                      0)
                    {
-                     Synchronous = true,
-                     Error       = () => new OperationCanceledException(),
+                     Synchronous  = true,
+                     FaultedTasks = faultedTasks,
+                     Error        = () => new OperationCanceledException(),
                    }.AsPeekableAsync();
 
     var task = CallWithoutThrowing(() => peekable.PeekAsync()
@@ -907,6 +986,12 @@ public class PeekableTest
     public bool Synchronous { get; init; }
 
     /// <summary>
+    ///   Whether the synchronous async operations report their errors through already faulted tasks, instead of
+    ///   throwing them
+    /// </summary>
+    public bool FaultedTasks { get; init; }
+
+    /// <summary>
     ///   Exception thrown at the index given at construction
     /// </summary>
     public Func<Exception> Error { get; init; } = () => new ApplicationException("Source error");
@@ -948,8 +1033,15 @@ public class PeekableTest
       {
         if (source_.Synchronous)
         {
-          Dispose();
-          return default;
+          try
+          {
+            Dispose();
+            return default;
+          }
+          catch (Exception ex) when (source_.FaultedTasks)
+          {
+            return new ValueTask(Task.FromException(ex));
+          }
         }
 
         return Core();
@@ -965,7 +1057,14 @@ public class PeekableTest
       {
         if (source_.Synchronous)
         {
-          return new ValueTask<bool>(MoveNext());
+          try
+          {
+            return new ValueTask<bool>(MoveNext());
+          }
+          catch (Exception ex) when (source_.FaultedTasks)
+          {
+            return new ValueTask<bool>(Task.FromException<bool>(ex));
+          }
         }
 
         return Core();

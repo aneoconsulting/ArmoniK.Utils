@@ -17,7 +17,6 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Linq;
 
 using JetBrains.Annotations;
 
@@ -142,8 +141,8 @@ public sealed class Peekable<T> : IEnumerable<T>, IDisposable
     }
 
     var n = Fill(count);
-    return Buffer.Take(n)
-                 .ToArray();
+    return CopyFirst(Buffer,
+                     n);
   }
 
   /// <summary>
@@ -189,6 +188,31 @@ public sealed class Peekable<T> : IEnumerable<T>, IDisposable
 
     return Math.Min(buffer.Count,
                     count);
+  }
+
+  // Copy the first count buffered elements with a single exact allocation, as Take(count).ToArray() does not know
+  // the count in advance on all frameworks
+  private static T[] CopyFirst(Queue<T> buffer,
+                               int      count)
+  {
+    if (count == buffer.Count)
+    {
+      return buffer.ToArray();
+    }
+
+    var result = new T[count];
+    var i      = 0;
+    foreach (var item in buffer)
+    {
+      if (i == count)
+      {
+        break;
+      }
+
+      result[i++] = item;
+    }
+
+    return result;
   }
 
   private bool TryMoveNext(out T value)
