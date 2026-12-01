@@ -16,7 +16,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -55,7 +54,8 @@ namespace ArmoniK.Utils;
 ///     Once disposed, any operation fails with <see cref="ObjectDisposedException" />.
 ///   </para>
 ///   <para>
-///     Errors are always reported through the returned tasks, never thrown by the calls themselves.
+///     Errors of the operations are always reported through the returned tasks, never thrown by the calls
+///     themselves. Only the construction may throw, if the source fails to provide its enumerator.
 ///     Operations complete synchronously when the source does.
 ///   </para>
 ///   <para>
@@ -74,7 +74,10 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
   ///   Create a peekable over <paramref name="source" />.
   /// </summary>
   /// <param name="source">Elements to enumerate, <c>null</c> is treated as empty</param>
-  /// <param name="cancellationToken">Token given to the enumerator of <paramref name="source" /></param>
+  /// <param name="cancellationToken">
+  ///   Token given to the enumerator of <paramref name="source" />. It is the only token that can cancel a read pending
+  ///   on the source.
+  /// </param>
   public AsyncPeekable(IAsyncEnumerable<T>? source,
                        CancellationToken    cancellationToken = default)
     => enumerator_ = source?.GetAsyncEnumerator(cancellationToken);
@@ -125,7 +128,8 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
   /// </remarks>
   /// <param name="cancellationToken">
   ///   Token checked before each step of this enumeration. Its cancellation stops this enumeration only: it is not
-  ///   given to the source, which only observes the token given at construction.
+  ///   given to the source, which only observes the token given at construction. As a consequence, it does not interrupt
+  ///   a read pending on the source: its cancellation is only observed at the next step.
   /// </param>
   /// <returns>A peekable enumerator over the remaining elements</returns>
   public AsyncPeekableEnumerator<T> GetAsyncEnumerator(CancellationToken cancellationToken = default)
@@ -245,8 +249,33 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
          : throw new InvalidOperationException("There are no more elements to peek");
 
   private T[] PeekMany(int buffered)
-    => Buffer.Take(buffered)
-             .ToArray();
+    => CopyFirst(Buffer,
+                 buffered);
+
+  // Copy the first count buffered elements with a single exact allocation, as Take(count).ToArray() does not know
+  // the count in advance on all frameworks
+  private static T[] CopyFirst(Queue<T> buffer,
+                               int      count)
+  {
+    if (count == buffer.Count)
+    {
+      return buffer.ToArray();
+    }
+
+    var result = new T[count];
+    var i      = 0;
+    foreach (var item in buffer)
+    {
+      if (i == count)
+      {
+        break;
+      }
+
+      result[i++] = item;
+    }
+
+    return result;
+  }
 
   private (bool Success, T Value) TryFirst(int  buffered,
                                            bool consume)

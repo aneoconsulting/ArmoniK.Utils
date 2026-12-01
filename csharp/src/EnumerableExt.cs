@@ -315,7 +315,10 @@ public static class EnumerableExt
   ///   Disposing the result releases the source. See <see cref="AsyncPeekable{T}" /> for details.
   /// </remarks>
   /// <param name="source">Elements to enumerate, <c>null</c> is treated as empty</param>
-  /// <param name="cancellationToken">Token given to the underlying enumerator of <paramref name="source" /></param>
+  /// <param name="cancellationToken">
+  ///   Token given to the underlying enumerator of <paramref name="source" />. It is the only token that can cancel a
+  ///   read pending on the source: a token given to an enumeration of the result is only checked between its steps.
+  /// </param>
   /// <typeparam name="T">Type of the elements</typeparam>
   /// <returns>An <see cref="AsyncPeekable{T}" /> that must be disposed</returns>
   [PublicAPI]
