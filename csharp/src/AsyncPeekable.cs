@@ -29,7 +29,8 @@ namespace ArmoniK.Utils;
 /// </summary>
 /// <remarks>
 ///   <para>
-///     The source is enumerated at most once, lazily, on the first peek or enumeration.
+///     The source is enumerated once: its enumerator is obtained at construction, and elements are read on demand,
+///     by peeks and enumerations.
 ///     Peeked elements are buffered until they are consumed.
 ///   </para>
 ///   <para>
@@ -56,11 +57,8 @@ namespace ArmoniK.Utils;
 public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
 {
   private readonly Queue<T>             buffer_ = new();
-  private readonly CancellationToken    cancellationToken_;
-  private          bool                 completed_;
   private          bool                 disposed_;
-  private          IAsyncEnumerator<T>? enumerator_;
-  private          IAsyncEnumerable<T>? source_;
+  private          IAsyncEnumerator<T>? enumerator_; // null once the source is exhausted or released
 
   /// <summary>
   ///   Create a peekable over <paramref name="source" />.
@@ -69,11 +67,7 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
   /// <param name="cancellationToken">Token given to the enumerator of <paramref name="source" /></param>
   public AsyncPeekable(IAsyncEnumerable<T>? source,
                        CancellationToken    cancellationToken = default)
-  {
-    source_            = source;
-    cancellationToken_ = cancellationToken;
-    completed_         = source is null;
-  }
+    => enumerator_ = source?.GetAsyncEnumerator(cancellationToken);
 
   /// <summary>
   ///   Release the source and the buffered elements.
@@ -85,9 +79,7 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
       return new ValueTask();
     }
 
-    disposed_  = true;
-    completed_ = true;
-    source_    = null;
+    disposed_ = true;
     buffer_.Clear();
 
     var enumerator = enumerator_;
@@ -294,15 +286,9 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
   // Advance the source. When it returns true, the new element is enumerator_.Current.
   private ValueTask<bool> MoveSourceAsync()
   {
-    if (completed_)
-    {
-      return new ValueTask<bool>(false);
-    }
-
     if (enumerator_ is null)
     {
-      enumerator_ = source_!.GetAsyncEnumerator(cancellationToken_);
-      source_     = null;
+      return new ValueTask<bool>(false);
     }
 
     var moveNext = enumerator_.MoveNextAsync();
@@ -330,7 +316,6 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
   // Release the source as soon as it is exhausted. Always returns false.
   private ValueTask<bool> ReleaseSourceAsync()
   {
-    completed_ = true;
     var enumerator = enumerator_!;
     enumerator_ = null;
 
