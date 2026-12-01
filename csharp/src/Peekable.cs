@@ -50,9 +50,8 @@ namespace ArmoniK.Utils;
 [PublicAPI]
 public sealed class Peekable<T> : IEnumerable<T>, IDisposable
 {
-  private readonly Queue<T>        buffer_ = new();
-  private          bool            disposed_;
-  private          IEnumerator<T>? enumerator_; // null once the source is exhausted or released
+  private Queue<T>?       buffer_ = new(); // null once disposed
+  private IEnumerator<T>? enumerator_;     // null once the source is exhausted or released
 
   /// <summary>
   ///   Create a peekable over <paramref name="source" />.
@@ -61,18 +60,21 @@ public sealed class Peekable<T> : IEnumerable<T>, IDisposable
   public Peekable(IEnumerable<T>? source)
     => enumerator_ = source?.GetEnumerator();
 
+  // Peeked elements, null once disposed
+  private Queue<T> Buffer
+    => buffer_ ?? throw new ObjectDisposedException(nameof(Peekable<>));
+
   /// <summary>
   ///   Release the source and the buffered elements.
   /// </summary>
   public void Dispose()
   {
-    if (disposed_)
+    if (buffer_ is null)
     {
       return;
     }
 
-    disposed_ = true;
-    buffer_.Clear();
+    buffer_ = null;
 
     var enumerator = enumerator_;
     enumerator_ = null;
@@ -114,8 +116,9 @@ public sealed class Peekable<T> : IEnumerable<T>, IDisposable
                                             "Cannot peek a negative number of elements");
     }
 
-    return buffer_.Take(Fill(count))
-                  .ToArray();
+    var n = Fill(count);
+    return Buffer.Take(n)
+                 .ToArray();
   }
 
   /// <inheritdoc cref="PeekableEnumerator{T}.TryPeek(out T)" />
@@ -127,18 +130,17 @@ public sealed class Peekable<T> : IEnumerable<T>, IDisposable
       return false;
     }
 
-    value = buffer_.Peek();
+    value = Buffer.Peek();
     return true;
   }
 
   // Consume the next element, used by the enumerators
   internal bool TryTake(out T value)
   {
-    ThrowIfDisposed();
-
-    if (buffer_.Count > 0)
+    var buffer = Buffer;
+    if (buffer.Count > 0)
     {
-      value = buffer_.Dequeue();
+      value = buffer.Dequeue();
       return true;
     }
 
@@ -150,14 +152,13 @@ public sealed class Peekable<T> : IEnumerable<T>, IDisposable
   // Returns the number of buffered elements, capped to count.
   private int Fill(int count)
   {
-    ThrowIfDisposed();
-
-    while (buffer_.Count < count && TryMoveNext(out var value))
+    var buffer = Buffer;
+    while (buffer.Count < count && TryMoveNext(out var value))
     {
-      buffer_.Enqueue(value);
+      buffer.Enqueue(value);
     }
 
-    return Math.Min(buffer_.Count,
+    return Math.Min(buffer.Count,
                     count);
   }
 
@@ -182,14 +183,6 @@ public sealed class Peekable<T> : IEnumerable<T>, IDisposable
 
     value = default!;
     return false;
-  }
-
-  private void ThrowIfDisposed()
-  {
-    if (disposed_)
-    {
-      throw new ObjectDisposedException(nameof(Peekable<>));
-    }
   }
 }
 
