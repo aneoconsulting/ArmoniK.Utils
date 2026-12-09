@@ -94,15 +94,10 @@ public static class ValueTaskExt
   /// <param name="exception">The exception with which to complete the task.</param>
   /// <returns>The canceled task.</returns>
   [PublicAPI]
-  public static ValueTask FromCanceled(OperationCanceledException exception)
-  {
-    return Core(exception);
-
 #pragma warning disable CS1998 // Async method lacks 'await' operators: the builder turns the throw into a canceled task
-    static async ValueTask Core(OperationCanceledException exception)
-      => exception.RethrowWithStacktrace();
+  public static async ValueTask FromCanceled(OperationCanceledException exception)
+    => exception.RethrowWithStacktrace();
 #pragma warning restore CS1998
-  }
 
   /// <summary>
   ///   Creates a <see cref="ValueTask{TResult}" /> that's completed due to cancellation, as an async method throwing
@@ -116,19 +111,14 @@ public static class ValueTaskExt
   /// <typeparam name="TResult">The type of the result returned by the task.</typeparam>
   /// <returns>The canceled task.</returns>
   [PublicAPI]
-  public static ValueTask<TResult> FromCanceled<TResult>(OperationCanceledException exception)
-  {
-    return Core(exception);
-
 #pragma warning disable CS1998 // Async method lacks 'await' operators: the builder turns the throw into a canceled task
-    static async ValueTask<TResult> Core(OperationCanceledException exception)
-    {
-      exception.RethrowWithStacktrace();
-      // Unreachable: RethrowWithStacktrace always throws, but the compiler cannot know it
-      return default!;
-    }
-#pragma warning restore CS1998
+  public static async ValueTask<TResult> FromCanceled<TResult>(OperationCanceledException exception)
+  {
+    exception.RethrowWithStacktrace();
+    // Unreachable: RethrowWithStacktrace always throws, but the compiler cannot know it
+    return default!;
   }
+#pragma warning restore CS1998
 
   /// <summary>
   ///   Creates a <see cref="ValueTask{TResult}" /> that's completed successfully with the specified result.
