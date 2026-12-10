@@ -296,6 +296,8 @@ public static class EnumerableExt
   ///   The source is enumerated at most once. Its enumerator is obtained immediately, so the source should not be
   ///   modified afterwards: changes made to a collection may make the enumeration throw, or be ignored.
   ///   Enumerating the result consumes the elements, and a partial enumeration is resumed by the next one.
+  ///   An error of the source is reported only past the elements read before it: peeking at several elements returns
+  ///   these elements, and the error is reported by the next reads.
   ///   Disposing the result releases the source. See <see cref="Peekable{T}" /> for details.
   /// </remarks>
   /// <param name="source">Elements to enumerate, <c>null</c> is treated as empty</param>
@@ -312,6 +314,8 @@ public static class EnumerableExt
   ///   The source is enumerated at most once. Its enumerator is obtained immediately, so the source should not be
   ///   modified afterwards: changes made to an underlying collection may make the enumeration fail, or be ignored.
   ///   Enumerating the result consumes the elements, and a partial enumeration is resumed by the next one.
+  ///   An error of the source is reported only past the elements read before it: peeking at several elements returns
+  ///   these elements, and the error is reported by the next reads.
   ///   Disposing the result releases the source. See <see cref="AsyncPeekable{T}" /> for details.
   /// </remarks>
   /// <param name="source">Elements to enumerate, <c>null</c> is treated as empty</param>

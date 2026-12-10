@@ -16,6 +16,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -38,10 +39,12 @@ namespace ArmoniK.Utils;
 ///     which may fail or ignore them.
 ///   </para>
 ///   <para>
-///     An error of the source is reported by the task of the peek or enumeration step that reads it.
-///     The source is not enumerated past an error: the elements buffered before it remain available, but the next
-///     reads go to the enumerator of the source that failed, which usually reports the end of the sequence (as async
-///     iterators do). The following elements are then lost.
+///     An error of the source, including its cancellation, does not prevent peeking at the elements read before it:
+///     <see cref="PeekAsync(int)" /> returns them, possibly fewer than requested, or none, without failing.
+///     The error is reported by the reads past these elements: <see cref="PeekAsync()" /> and
+///     <see cref="TryPeekAsync" /> fail with it every time, whereas the first enumeration step past them fails with it,
+///     and the next ones report the end of the sequence, as async iterators do.
+///     The source is not read after an error, and is released by <see cref="DisposeAsync" />.
 ///   </para>
 ///   <para>
 ///     Elements are consumed by enumerating the <see cref="AsyncPeekable{T}" />. All its enumerators share the same
@@ -67,8 +70,10 @@ namespace ArmoniK.Utils;
 [PublicAPI]
 public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
 {
-  private Queue<T>?            buffer_ = new(); // null once disposed
-  private IAsyncEnumerator<T>? enumerator_;     // null once the source is exhausted or released
+  private Queue<T>?              buffer_ = new(); // null once disposed
+  private IAsyncEnumerator<T>?   enumerator_;     // null once the source is exhausted or released
+  private ExceptionDispatchInfo? error_;          // error of the source, until reported by an enumeration step
+  private bool                   failed_;         // whether the source failed, in which case it is not read anymore
 
   /// <summary>
   ///   Create a peekable over <paramref name="source" />.
@@ -97,6 +102,7 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
     }
 
     buffer_ = null;
+    error_  = null;
 
     var enumerator = enumerator_;
     enumerator_ = null;
@@ -170,6 +176,8 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
   /// <param name="count">Maximum number of elements to peek</param>
   /// <returns>
   ///   The next elements. If there are less than <paramref name="count" /> remaining elements, all of them are returned.
+  ///   If the source fails, the elements read before the error are returned, and the error is reported by the next read
+  ///   past them.
   /// </returns>
   /// <exception cref="ArgumentOutOfRangeException"><paramref name="count" /> is negative</exception>
   /// <exception cref="ObjectDisposedException">The source has been released by a call to DisposeAsync</exception>
@@ -244,9 +252,15 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
   }
 
   private T PeekFirst(int buffered)
-    => buffered > 0
-         ? Buffer.Peek()
-         : throw new InvalidOperationException("There are no more elements to peek");
+  {
+    if (buffered > 0)
+    {
+      return Buffer.Peek();
+    }
+
+    ThrowSourceError(false);
+    throw new InvalidOperationException("There are no more elements to peek");
+  }
 
   private T[] PeekMany(int buffered)
     => CopyFirst(Buffer,
@@ -279,13 +293,39 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
 
   private (bool Success, T Value) TryFirst(int  buffered,
                                            bool consume)
-    => buffered > 0
-         ? (true, consume
-                    ? Buffer.Dequeue()
-                    : Buffer.Peek())
-         : (false, default!);
+  {
+    if (buffered > 0)
+    {
+      return (true, consume
+                      ? Buffer.Dequeue()
+                      : Buffer.Peek());
+    }
 
-  // Buffer elements until there are at least count of them or the source is exhausted.
+    ThrowSourceError(consume);
+    return (false, default!);
+  }
+
+  // Throw the error of the source, if any. An enumeration step consumes it: the next ones report the end of the
+  // sequence, as async iterators do.
+  private void ThrowSourceError(bool consume)
+  {
+    var error = error_;
+    if (consume)
+    {
+      error_ = null;
+    }
+
+    error?.Throw();
+  }
+
+  // Record an error of the source, which is not read anymore
+  private void RecordSourceError(Exception ex)
+  {
+    failed_ = true;
+    error_  = ExceptionDispatchInfo.Capture(ex);
+  }
+
+  // Buffer elements until there are at least count of them, or the source is exhausted or fails.
   // Returns the number of buffered elements, capped to count.
   private ValueTask<int> FillAsync(int count)
   {
@@ -334,28 +374,45 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
   }
 
   // Advance the source. When it returns true, the new element is enumerator_.Current.
+  // Never fails: an error of the source is recorded, and ends the reads.
   private ValueTask<bool> MoveSourceAsync()
   {
-    if (enumerator_ is null)
+    if (enumerator_ is null || failed_)
     {
       return new ValueTask<bool>(false);
     }
 
-    var moveNext = enumerator_.MoveNextAsync();
-    if (moveNext.TryGetSync(out var hasNext))
+    try
     {
+      var moveNext = enumerator_.MoveNextAsync();
+      if (!moveNext.TryGetSync(out var hasNext))
+      {
+        return Core(moveNext);
+      }
+
       return hasNext
                ? new ValueTask<bool>(true)
                : ReleaseSourceAsync();
     }
-
-    return Core(moveNext);
+    catch (Exception ex)
+    {
+      RecordSourceError(ex);
+      return new ValueTask<bool>(false);
+    }
 
     async ValueTask<bool> Core(ValueTask<bool> pending)
     {
-      if (await pending.ConfigureAwait(false))
+      try
       {
-        return true;
+        if (await pending.ConfigureAwait(false))
+        {
+          return true;
+        }
+      }
+      catch (Exception ex)
+      {
+        RecordSourceError(ex);
+        return false;
       }
 
       return await ReleaseSourceAsync()
@@ -364,19 +421,38 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
   }
 
   // Release the source as soon as it is exhausted. Always returns false.
+  // Never fails: an error of the disposal is recorded as an error of the source.
   private ValueTask<bool> ReleaseSourceAsync()
   {
     var enumerator = enumerator_!;
     enumerator_ = null;
 
-    var dispose = enumerator.DisposeAsync();
-    return dispose.TryGetSync()
-             ? new ValueTask<bool>(false)
-             : Core(dispose);
-
-    static async ValueTask<bool> Core(ValueTask pending)
+    try
     {
-      await pending.ConfigureAwait(false);
+      var dispose = enumerator.DisposeAsync();
+      if (!dispose.TryGetSync())
+      {
+        return Core(dispose);
+      }
+    }
+    catch (Exception ex)
+    {
+      RecordSourceError(ex);
+    }
+
+    return new ValueTask<bool>(false);
+
+    async ValueTask<bool> Core(ValueTask pending)
+    {
+      try
+      {
+        await pending.ConfigureAwait(false);
+      }
+      catch (Exception ex)
+      {
+        RecordSourceError(ex);
+      }
+
       return false;
     }
   }

@@ -17,6 +17,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 
 using JetBrains.Annotations;
 
@@ -38,10 +39,12 @@ namespace ArmoniK.Utils;
 ///     ignore them.
 ///   </para>
 ///   <para>
-///     An error of the source is thrown by the peek or enumeration step that reads it.
-///     The source is not enumerated past an error: the elements buffered before it remain available, but the next
-///     reads go to the enumerator of the source that failed, which usually reports the end of the sequence (as
-///     iterators do). The following elements are then lost.
+///     An error of the source does not prevent peeking at the elements read before it: <see cref="Peek(int)" />
+///     returns them, possibly fewer than requested, or none, without throwing.
+///     The error is thrown by the reads past these elements: <see cref="Peek()" /> and <see cref="TryPeek" /> throw it
+///     every time, whereas the first enumeration step past them throws it, and the next ones report the end of the
+///     sequence, as iterators do.
+///     The source is not read after an error, and is released by <see cref="Dispose" />.
 ///   </para>
 ///   <para>
 ///     Elements are consumed by enumerating the <see cref="Peekable{T}" />. All its enumerators share the same position:
@@ -61,8 +64,10 @@ namespace ArmoniK.Utils;
 [PublicAPI]
 public sealed class Peekable<T> : IEnumerable<T>, IDisposable
 {
-  private Queue<T>?       buffer_ = new(); // null once disposed
-  private IEnumerator<T>? enumerator_;     // null once the source is exhausted or released
+  private Queue<T>?              buffer_ = new(); // null once disposed
+  private IEnumerator<T>?        enumerator_;     // null once the source is exhausted or released
+  private ExceptionDispatchInfo? error_;          // error of the source, until thrown by an enumeration step
+  private bool                   failed_;         // whether the source failed, in which case it is not read anymore
 
   /// <summary>
   ///   Create a peekable over <paramref name="source" />.
@@ -86,6 +91,7 @@ public sealed class Peekable<T> : IEnumerable<T>, IDisposable
     }
 
     buffer_ = null;
+    error_  = null;
 
     var enumerator = enumerator_;
     enumerator_ = null;
@@ -128,6 +134,8 @@ public sealed class Peekable<T> : IEnumerable<T>, IDisposable
   /// <param name="count">Maximum number of elements to peek</param>
   /// <returns>
   ///   The next elements. If there are less than <paramref name="count" /> remaining elements, all of them are returned.
+  ///   If the source fails, the elements read before the error are returned, and the error is thrown by the next read
+  ///   past them.
   /// </returns>
   /// <exception cref="ArgumentOutOfRangeException"><paramref name="count" /> is negative</exception>
   /// <exception cref="ObjectDisposedException">The source has been released by a call to Dispose</exception>
@@ -166,6 +174,7 @@ public sealed class Peekable<T> : IEnumerable<T>, IDisposable
   {
     if (Fill(1) == 0)
     {
+      ThrowSourceError(consume);
       value = default!;
       return false;
     }
@@ -176,7 +185,20 @@ public sealed class Peekable<T> : IEnumerable<T>, IDisposable
     return true;
   }
 
-  // Buffer elements until there are at least count of them or the source is exhausted.
+  // Throw the error of the source, if any. An enumeration step consumes it: the next ones report the end of the
+  // sequence, as iterators do.
+  private void ThrowSourceError(bool consume)
+  {
+    var error = error_;
+    if (consume)
+    {
+      error_ = null;
+    }
+
+    error?.Throw();
+  }
+
+  // Buffer elements until there are at least count of them, or the source is exhausted or fails.
   // Returns the number of buffered elements, capped to count.
   private int Fill(int count)
   {
@@ -215,26 +237,34 @@ public sealed class Peekable<T> : IEnumerable<T>, IDisposable
     return result;
   }
 
+  // Read the next element of the source. Never throws: an error of the source is recorded, and ends the reads.
   private bool TryMoveNext(out T value)
   {
-    if (enumerator_ is null)
+    value = default!;
+    if (enumerator_ is null || failed_)
     {
-      value = default!;
       return false;
     }
 
-    if (enumerator_.MoveNext())
+    try
     {
-      value = enumerator_.Current;
-      return true;
+      if (enumerator_.MoveNext())
+      {
+        value = enumerator_.Current;
+        return true;
+      }
+
+      // Release the source as soon as it is exhausted
+      var enumerator = enumerator_;
+      enumerator_ = null;
+      enumerator.Dispose();
+    }
+    catch (Exception ex)
+    {
+      failed_ = true;
+      error_  = ExceptionDispatchInfo.Capture(ex);
     }
 
-    // Release the source as soon as it is exhausted
-    var enumerator = enumerator_;
-    enumerator_ = null;
-    enumerator.Dispose();
-
-    value = default!;
     return false;
   }
 }

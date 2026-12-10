@@ -272,38 +272,78 @@ public class PeekableTest
   [Test]
   public void SourceError()
   {
-    using var peekable = new TrackedSource(5,
-                                           3).AsPeekable();
+    var source = new TrackedSource(5,
+                                   3);
+    using var peekable = source.AsPeekable();
 
-    Assert.That(() => peekable.Peek(5),
-                Throws.InstanceOf<ApplicationException>());
-
-    // Elements read before the error are still available
-    Assert.That(peekable.Take(3),
+    // Peeking returns the elements read before the error, without throwing nor reading the source again
+    Assert.That(peekable.Peek(5),
                 Is.EqualTo(new[]
                            {
                              0,
                              1,
                              2,
                            }));
+    Assert.That(peekable.Peek(5),
+                Has.Length.EqualTo(3));
+    Assert.That(source.MoveNextCalls,
+                Is.EqualTo(4));
+
+    using var enumerator = peekable.GetEnumerator();
+    for (var i = 0; i < 3; i++)
+    {
+      Assert.That(enumerator.MoveNext(),
+                  Is.True);
+      Assert.That(enumerator.Current,
+                  Is.EqualTo(i));
+    }
+
+    // Peeks past these elements throw the error, without consuming it
+    Assert.That(() => peekable.Peek(),
+                Throws.InstanceOf<ApplicationException>());
+    Assert.That(() => enumerator.TryPeek(out _),
+                Throws.InstanceOf<ApplicationException>());
+    Assert.That(peekable.Peek(5),
+                Is.Empty);
+
+    // The first enumeration step past these elements throws the error, then the sequence ends
+    Assert.That(() => enumerator.MoveNext(),
+                Throws.InstanceOf<ApplicationException>());
+    Assert.That(enumerator.MoveNext(),
+                Is.False);
+    Assert.That(peekable.TryPeek(out _),
+                Is.False);
+    Assert.That(() => peekable.Peek(),
+                Throws.InstanceOf<InvalidOperationException>());
+
+    // The source is not read after the error, and is released by the disposal
+    Assert.That(source.MoveNextCalls,
+                Is.EqualTo(4));
+    Assert.That(source.DisposeCalls,
+                Is.Zero);
+    peekable.Dispose();
+    Assert.That(source.DisposeCalls,
+                Is.EqualTo(1));
   }
 
   [Test]
-  public void SourceIsNotEnumeratedPastError()
+  public void SourceErrorBehavesAsIterator()
   {
     using var peekable = Failing()
       .AsPeekable();
 
-    Assert.That(() => peekable.Peek(5),
-                Throws.InstanceOf<ApplicationException>());
-
-    // Elements buffered before the error are still available, but the failed iterator reports the end of the sequence
-    Assert.That(peekable.ToList(),
+    Assert.That(peekable.Peek(5),
                 Is.EqualTo(new[]
                            {
                              0,
                              1,
                            }));
+
+    // Same as enumerating the iterator directly: the error is thrown after the elements, then the sequence ends
+    Assert.That(Collect(Failing()),
+                Is.EqualTo("0 1 error end"));
+    Assert.That(Collect(peekable),
+                Is.EqualTo("0 1 error end"));
     Assert.That(peekable,
                 Is.Empty);
 
@@ -313,6 +353,31 @@ public class PeekableTest
       yield return 1;
 
       throw new ApplicationException("Source error");
+    }
+
+    // Trace of the enumeration, e.g. "0 1 error end"
+    static string Collect(IEnumerable<int> enumerable)
+    {
+      var       trace      = new List<string>();
+      using var enumerator = enumerable.GetEnumerator();
+      try
+      {
+        while (enumerator.MoveNext())
+        {
+          trace.Add(enumerator.Current.ToString());
+        }
+      }
+      catch (ApplicationException)
+      {
+        trace.Add("error");
+        if (!enumerator.MoveNext())
+        {
+          trace.Add("end");
+        }
+      }
+
+      return string.Join(" ",
+                         trace);
     }
   }
 
@@ -630,19 +695,15 @@ public class PeekableTest
   [Test]
   public async Task SourceErrorAsync([Values] bool synchronous)
   {
-    await using var peekable = new TrackedSource(5,
-                                                 3)
-                               {
-                                 Synchronous = synchronous,
-                               }.AsPeekableAsync();
+    var source = new TrackedSource(5,
+                                   3)
+                 {
+                   Synchronous = synchronous,
+                 };
+    await using var peekable = source.AsPeekableAsync();
 
-    Assert.That(async () => await peekable.PeekAsync(5)
-                                          .ConfigureAwait(false),
-                Throws.InstanceOf<ApplicationException>());
-
-    // Elements read before the error are still available
-    Assert.That(await peekable.Take(3)
-                              .ToListAsync()
+    // Peeking returns the elements read before the error, without failing nor reading the source again
+    Assert.That(await peekable.PeekAsync(5)
                               .ConfigureAwait(false),
                 Is.EqualTo(new[]
                            {
@@ -650,26 +711,79 @@ public class PeekableTest
                              1,
                              2,
                            }));
+    Assert.That(await peekable.PeekAsync(5)
+                              .ConfigureAwait(false),
+                Has.Length.EqualTo(3));
+    Assert.That(source.MoveNextCalls,
+                Is.EqualTo(4));
+
+    var enumerator = peekable.GetAsyncEnumerator();
+    for (var i = 0; i < 3; i++)
+    {
+      Assert.That(await enumerator.MoveNextAsync()
+                                  .ConfigureAwait(false),
+                  Is.True);
+      Assert.That(enumerator.Current,
+                  Is.EqualTo(i));
+    }
+
+    // Peeks past these elements fail with the error, without consuming it
+    Assert.That(async () => await peekable.PeekAsync()
+                                          .ConfigureAwait(false),
+                Throws.InstanceOf<ApplicationException>());
+    Assert.That(async () => await enumerator.TryPeekAsync()
+                                            .ConfigureAwait(false),
+                Throws.InstanceOf<ApplicationException>());
+    Assert.That(await peekable.PeekAsync(5)
+                              .ConfigureAwait(false),
+                Is.Empty);
+
+    // The first enumeration step past these elements fails with the error, then the sequence ends
+    Assert.That(async () => await enumerator.MoveNextAsync()
+                                            .ConfigureAwait(false),
+                Throws.InstanceOf<ApplicationException>());
+    Assert.That(await enumerator.MoveNextAsync()
+                                .ConfigureAwait(false),
+                Is.False);
+    Assert.That((await peekable.TryPeekAsync()
+                               .ConfigureAwait(false)).Success,
+                Is.False);
+    Assert.That(async () => await peekable.PeekAsync()
+                                          .ConfigureAwait(false),
+                Throws.InstanceOf<InvalidOperationException>());
+
+    // The source is not read after the error, and is released by the disposal
+    Assert.That(source.MoveNextCalls,
+                Is.EqualTo(4));
+    Assert.That(source.DisposeCalls,
+                Is.Zero);
+    await peekable.DisposeAsync()
+                  .ConfigureAwait(false);
+    Assert.That(source.DisposeCalls,
+                Is.EqualTo(1));
   }
 
   [Test]
-  public async Task SourceIsNotEnumeratedPastErrorAsync([Values] bool synchronous)
+  public async Task SourceErrorBehavesAsIteratorAsync([Values] bool synchronous)
   {
     await using var peekable = Failing()
       .AsPeekableAsync();
 
-    Assert.That(async () => await peekable.PeekAsync(5)
-                                          .ConfigureAwait(false),
-                Throws.InstanceOf<ApplicationException>());
-
-    // Elements buffered before the error are still available, but the failed iterator reports the end of the sequence
-    Assert.That(await peekable.ToListAsync()
+    Assert.That(await peekable.PeekAsync(5)
                               .ConfigureAwait(false),
                 Is.EqualTo(new[]
                            {
                              0,
                              1,
                            }));
+
+    // Same as enumerating the iterator directly: the error is reported after the elements, then the sequence ends
+    Assert.That(await Collect(Failing())
+                  .ConfigureAwait(false),
+                Is.EqualTo("0 1 error end"));
+    Assert.That(await Collect(peekable)
+                  .ConfigureAwait(false),
+                Is.EqualTo("0 1 error end"));
     Assert.That(await peekable.ToListAsync()
                               .ConfigureAwait(false),
                 Is.Empty);
@@ -685,6 +799,38 @@ public class PeekableTest
       yield return 1;
 
       throw new ApplicationException("Source error");
+    }
+
+    // Trace of the enumeration, e.g. "0 1 error end"
+    static async Task<string> Collect(IAsyncEnumerable<int> enumerable)
+    {
+      var trace      = new List<string>();
+      var enumerator = enumerable.GetAsyncEnumerator();
+      try
+      {
+        while (await enumerator.MoveNextAsync()
+                               .ConfigureAwait(false))
+        {
+          trace.Add(enumerator.Current.ToString());
+        }
+      }
+      catch (ApplicationException)
+      {
+        trace.Add("error");
+        if (!await enumerator.MoveNextAsync()
+                             .ConfigureAwait(false))
+        {
+          trace.Add("end");
+        }
+      }
+      finally
+      {
+        await enumerator.DisposeAsync()
+                        .ConfigureAwait(false);
+      }
+
+      return string.Join(" ",
+                         trace);
     }
   }
 
@@ -798,8 +944,6 @@ public class PeekableTest
                                       .AsTask(),
                                 p => p.PeekAsync()
                                       .AsTask(),
-                                p => p.PeekAsync(3)
-                                      .AsTask(),
                                 p => p.TryPeekAsync()
                                       .AsTask(),
                               })
@@ -816,6 +960,23 @@ public class PeekableTest
       Assert.That(task.Exception!.InnerException,
                   Is.InstanceOf<ApplicationException>());
     }
+
+    // Peeking many elements does not report the error of the source, which is kept for the next reads
+    var failing = new TrackedSource(5,
+                                    0)
+                  {
+                    Synchronous  = true,
+                    FaultedTasks = faultedTasks,
+                  }.AsPeekableAsync();
+    var peekMany = failing.PeekAsync(3);
+    Assert.That(peekMany.IsCompletedSuccessfully,
+                Is.True);
+    Assert.That(peekMany.Result,
+                Is.Empty);
+    Assert.That(CallWithoutThrowing(() => failing.PeekAsync()
+                                                 .AsTask())
+                .Exception!.InnerException,
+                Is.InstanceOf<ApplicationException>());
 
     // Invalid argument
     var negative = CallWithoutThrowing(() => new TrackedSource(5).AsPeekableAsync()
