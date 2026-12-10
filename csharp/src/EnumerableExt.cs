@@ -288,4 +288,46 @@ public static class EnumerableExt
                 .WaitSync();
     }
   }
+
+  /// <summary>
+  ///   Wrap an enumerable so that upcoming elements can be peeked at without being consumed.
+  /// </summary>
+  /// <remarks>
+  ///   The source is enumerated at most once. Its enumerator is obtained immediately, so the source should not be
+  ///   modified afterwards: changes made to a collection may make the enumeration throw, or be ignored.
+  ///   Enumerating the result consumes the elements, and a partial enumeration is resumed by the next one.
+  ///   An error of the source is reported only past the elements read before it: peeking at several elements returns
+  ///   these elements, and the error is reported by the next reads.
+  ///   Disposing the result releases the source. See <see cref="Peekable{T}" /> for details.
+  /// </remarks>
+  /// <param name="source">Elements to enumerate, <c>null</c> is treated as empty</param>
+  /// <typeparam name="T">Type of the elements</typeparam>
+  /// <returns>A <see cref="Peekable{T}" /> that must be disposed</returns>
+  [PublicAPI]
+  public static Peekable<T> AsPeekable<T>(this IEnumerable<T>? source)
+    => new(source);
+
+  /// <summary>
+  ///   Wrap an async enumerable so that upcoming elements can be peeked at without being consumed.
+  /// </summary>
+  /// <remarks>
+  ///   The source is enumerated at most once. Its enumerator is obtained immediately, so the source should not be
+  ///   modified afterwards: changes made to an underlying collection may make the enumeration fail, or be ignored.
+  ///   Enumerating the result consumes the elements, and a partial enumeration is resumed by the next one.
+  ///   An error of the source is reported only past the elements read before it: peeking at several elements returns
+  ///   these elements, and the error is reported by the next reads.
+  ///   Disposing the result releases the source. See <see cref="AsyncPeekable{T}" /> for details.
+  /// </remarks>
+  /// <param name="source">Elements to enumerate, <c>null</c> is treated as empty</param>
+  /// <param name="cancellationToken">
+  ///   Token given to the underlying enumerator of <paramref name="source" />. It is the only token that can cancel a
+  ///   read pending on the source: a token given to an enumeration of the result is only checked between its steps.
+  /// </param>
+  /// <typeparam name="T">Type of the elements</typeparam>
+  /// <returns>An <see cref="AsyncPeekable{T}" /> that must be disposed</returns>
+  [PublicAPI]
+  public static AsyncPeekable<T> AsPeekableAsync<T>(this IAsyncEnumerable<T>? source,
+                                                    CancellationToken         cancellationToken = default)
+    => new(source,
+           cancellationToken);
 }
