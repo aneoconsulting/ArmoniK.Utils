@@ -295,7 +295,9 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
       var moveNext = MoveSourceAsync();
       if (!moveNext.TryGetSync(out var hasNext))
       {
-        return Core(moveNext);
+        return Core(moveNext,
+                    buffer,
+                    count);
       }
 
       if (!hasNext)
@@ -309,7 +311,11 @@ public sealed class AsyncPeekable<T> : IAsyncEnumerable<T>, IAsyncDisposable
     return new ValueTask<int>(Math.Min(buffer.Count,
                                        count));
 
-    async ValueTask<int> Core(ValueTask<bool> pending)
+    // buffer and count are passed explicitly: capturing locals in an async local function would allocate a closure
+    // on every call, even when completing synchronously
+    async ValueTask<int> Core(ValueTask<bool> pending,
+                              Queue<T>        buffer,
+                              int             count)
     {
       while (await pending.ConfigureAwait(false))
       {
